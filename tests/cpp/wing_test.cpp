@@ -136,6 +136,31 @@ TEST_CASE("A NACA airfoil has its thickness square to its mean line") {
   CHECK(std::abs(0.5 * way * way - 1.1019 * thickness * thickness) <= 0.5e-4 * thickness);
 }
 
+TEST_CASE("A NACA mean line of five digits has the lift of its code, and reflexed no moment") {
+  // Thin airfoil theory: the lift where the flow runs straight onto the nose, and the moment
+  // around the quarter of the chord. With a thickness of 1 % the middle is the mean line.
+  const auto lift_and_moment = [](const char* code) {
+    const Airfoil airfoil = Naca(code);
+    const int steps = 4000;
+    double lift = 0.0, moment = 0.0;
+    for (int i = 0; i < steps; ++i) {
+      const double angle = std::numbers::pi * (i + 0.5) / steps, s = std::sin(0.5 * angle);
+      const double slope = (airfoil.At(s).along - airfoil.At(-s).along) / (4.0 * s);
+      lift += 2.0 * slope * std::cos(angle) * std::numbers::pi / steps;
+      moment += 0.5 * slope * (std::cos(2.0 * angle) - std::cos(angle)) * std::numbers::pi / steps;
+    }
+    return std::array{lift, moment};
+  };
+  // The tables of Reports 537 and 610 give three or four digits.
+  const auto standard = lift_and_moment("23001"), doubled = lift_and_moment("43001");
+  const auto reflexed = lift_and_moment("23101");
+  CHECK(std::abs(standard[0] - 0.3) <= 0.005);
+  CHECK(std::abs(doubled[0] - 0.6) <= 0.01);
+  CHECK(std::abs(reflexed[0] - 0.3) <= 0.005);
+  CHECK(std::abs(reflexed[1]) <= 0.002);
+  CHECK(standard[1] < -0.01);
+}
+
 TEST_CASE("A NACA code that is none is refused") {
   for (const char* code : {"241", "24a2", "2012", "23312", "20112", "26012", "21112"}) {
     CHECK_FALSE(Airfoil::Naca(code));
