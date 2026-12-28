@@ -18,9 +18,6 @@ using core::Profile;
 using core::Result;
 using std::numbers::pi;
 
-Planar operator+(Planar a, Planar b) { return {a.y + b.y, a.z + b.z}; }
-Planar operator-(Planar a, Planar b) { return {a.y - b.y, a.z - b.z}; }
-Planar operator*(double s, Planar a) { return {s * a.y, s * a.z}; }
 double Dot(Planar a, Planar b) { return a.y * b.y + a.z * b.z; }
 double Cross(Planar a, Planar b) { return a.y * b.z - a.z * b.y; }
 double Length(Planar a) { return std::hypot(a.y, a.z); }
@@ -35,19 +32,6 @@ OutlinePoint On(const Arc& arc, double s) {
   const Planar out{std::cos(angle), std::sin(angle)};
   const Planar place = s == 0.0 ? arc.start : s == 1.0 ? arc.end : arc.centre + arc.radius * out;
   return {place, arc.radius * arc.sweep * Planar{-out.z, out.y}};
-}
-
-// The direction `part` of a right angle into a quarter, exact at both of its ends.
-struct Turned {
-  Planar way, along;  // The latter for a turn of one right angle.
-};
-
-Turned InQuarter(int quarter, double part) {
-  const double sine = part == 1.0 ? 1.0 : std::sin(0.5 * pi * part);
-  const double cosine = std::sin(0.5 * pi * (1.0 - part));
-  const Planar ways[] = {{sine, -cosine}, {cosine, sine}, {-sine, cosine}, {-cosine, -sine}};
-  const Planar way = ways[quarter % 4];
-  return {way, 0.5 * pi * Planar{-way.z, way.y}};
 }
 
 OutlinePoint On(const Oval& oval, double s) {
@@ -481,6 +465,14 @@ double LargestIn(const Oval& oval, double tolerance) {
 }
 
 }  // namespace
+
+Turned InQuarter(int quarter, double part) {
+  const double sine = part == 1.0 ? 1.0 : std::sin(0.5 * pi * part);
+  const double cosine = std::sin(0.5 * pi * (1.0 - part));
+  const Planar ways[] = {{sine, -cosine}, {cosine, sine}, {-sine, cosine}, {-cosine, -sine}};
+  const Planar way = ways[quarter % 4];
+  return {way, 0.5 * pi * Planar{-way.z, way.y}};
+}
 
 OutlinePoint Edge::At(double s) const {
   const double at = s == 0.0 ? from : s == 1.0 ? to : from + s * (to - from);

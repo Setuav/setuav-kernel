@@ -16,6 +16,17 @@ struct Planar {
   double y = 0.0, z = 0.0;
 };
 
+inline Planar operator+(Planar a, Planar b) { return {a.y + b.y, a.z + b.z}; }
+inline Planar operator-(Planar a, Planar b) { return {a.y - b.y, a.z - b.z}; }
+inline Planar operator*(double s, Planar a) { return {s * a.y, s * a.z}; }
+
+// The direction `part` of a right angle into a quarter of a turn, exact at both of its ends: from
+// the bottom to the +y side, on to the top, and so round.
+struct Turned {
+  Planar way, along;  // The latter for a turn of one right angle.
+};
+Turned InQuarter(int quarter, double part);
+
 // A place on an outline, and how it moves along.
 struct OutlinePoint {
   Planar place, along;

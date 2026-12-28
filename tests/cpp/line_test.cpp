@@ -132,6 +132,33 @@ TEST_CASE("An arm square to the length turns the line that way") {
   CHECK(curve.At(100.0).first.y > 0.0);
 }
 
+TEST_CASE("An arm at a round end that is square too keeps it round, and makes it fuller") {
+  std::vector<LinePoint> points = {{0, 0}, {100, 40}, {200, 45, false}};
+  const Line free = *Line::Make(points);
+  points[0].after = Arm{0.0, 1.5 * free.After(0)->value};
+  const Line fuller = *Line::Make(points);
+  CHECK(fuller.Square(0));
+  CHECK_FALSE(fuller.Square(1));
+  CHECK(fuller.Before(1)->x == free.Before(1)->x);
+  CHECK(fuller.At(10.0) > free.At(10.0));
+}
+
+TEST_CASE("A line passes with a parameter as its length runs") {
+  const Line line = *Line::Make({{0, 0}, {100, 40, false}, {200, 45, false}});
+  // Where the length stands still at the round end, x = t^2 there.
+  const auto x = [](double t) { return Pace{t * t, 2.0 * t, 2.0}; };
+  const double step = 1.0 / (1 << 20);
+  for (double t : {0.0, 0.5, 5.0, 9.0}) {
+    CAPTURE(t);
+    const double ahead = line.At(x(t + step).x), here = line.At(x(t).x);
+    // Half the second derivative, no more than 10 here, times the step; and what rounding leaves.
+    CHECK_THAT(line.At(x(t), false).along,
+               WithinAbs((ahead - here) / step, 10.0 * step + 2.0 * Off(line, t * t) / step));
+  }
+  CHECK(line.At(Pace{100.0}, true).along != line.At(Pace{100.0}, false).along);
+  CHECK_FALSE(std::isfinite(line.At(Pace{0.0}, false).along));
+}
+
 TEST_CASE("A line never turns back, however far its arms reach") {
   std::mt19937 random(11);
   std::uniform_real_distribution<double> share(0.0, 1.0), value(-500.0, 500.0);
@@ -162,4 +189,5 @@ TEST_CASE("Points that make no line are refused") {
   CHECK_FALSE(Line::Make({{0, 0, true, {}, Arm{-1, 0}}, {10, 0}}));
   CHECK_FALSE(Line::Make({{0, 0, true, {}, Arm{none, 0}}, {10, 0}}));
   CHECK_FALSE(Line::Make({{0, 0, true, {}, Arm{1, none}}, {10, 0}}));
+  CHECK_FALSE(Line::Make({{0, 0, true, {}, Arm{}}, {10, 0}}));
 }

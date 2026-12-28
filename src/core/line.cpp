@@ -32,9 +32,11 @@ class Slopes {
       ways_.push_back((points[i + 1].value - points[i].value) / lengths_[i]);
     }
     shapes_.assign(pieces, Shape::kPlain);
+    // An arm that is square too only says how full the round end is.
+    const auto square = [](const std::optional<Arm>& arm) { return !arm || arm->x == 0.0; };
+    const bool square_start = points.front().smooth && square(points.front().after);
+    const bool square_end = points.back().smooth && square(points.back().before);
     // One piece cannot be square to both its points.
-    const bool square_start = points.front().smooth && !points.front().after;
-    const bool square_end = points.back().smooth && !points.back().before;
     if (square_start && !(pieces == 1 && square_end)) shapes_.front() = Shape::kOpening;
     if (square_end && !(pieces == 1 && square_start)) shapes_.back() = Shape::kClosing;
   }
@@ -173,6 +175,9 @@ std::optional<Error> Check(const std::vector<LinePoint>& points) {
                           std::isfinite(point.before->value))) {
       return Error{name + " has an arm that does not end between it and the one before"};
     }
+    for (const std::optional<Arm>& arm : {point.before, point.after}) {
+      if (arm && *arm == Arm{}) return Error{name + " has an arm without a length"};
+    }
     if (point.after && !(point.after->x >= 0.0 && point.after->x <= points[i + 1].x - point.x &&
                          std::isfinite(point.after->value))) {
       return Error{name + " has an arm that does not end between it and the next one"};
@@ -246,38 +251,72 @@ std::optional<Arm> Line::After(std::size_t point) const {
   return pieces_[point].start;
 }
 
-double Line::At(double x) const {
-  if (!(x > points_.front().x)) return points_.front().value;
-  if (x >= points_.back().x) return points_.back().value;
-  const auto next = std::upper_bound(points_.begin(), points_.end(), x,
-                                     [](double at, const LinePoint& p) { return at < p.x; });
-  const std::size_t i = next - points_.begin() - 1;
-  const LinePoint &a = points_[i], &b = points_[i + 1];
-  const Piece& piece = pieces_[i];
-  // From the first point on, so that nothing gets lost near it.
-  const auto along = [](double one, double two, double three, double t) {
-    const double s = 1.0 - t;
-    return t * (3.0 * s * s * one + t * (3.0 * s * two + t * three));
-  };
-  const double length = b.x - a.x, want = x - a.x;
-  const double one = piece.start.x, two = length + piece.end.x;
+namespace {
+
+// A cubic from 0 on with the control points `one`, `two` and `three`, or its derivatives. From its
+// start on, so that nothing gets lost near it.
+double CubicAt(double one, double two, double three, double t) {
+  const double s = 1.0 - t;
+  return t * (3.0 * s * s * one + t * (3.0 * s * two + t * three));
+}
+double CubicWay(double one, double two, double three, double t) {
+  const double s = 1.0 - t;
+  return 3.0 * (s * s * one + 2.0 * s * t * (two - one) + t * t * (three - two));
+}
+double CubicBend(double one, double two, double three, double t) {
+  return 6.0 * ((1.0 - t) * (two - 2.0 * one) + t * (three - 2.0 * two + one));
+}
+
+}  // namespace
+
+double Line::Within(std::size_t piece, double x) const {
+  const double length = points_[piece + 1].x - points_[piece].x, want = x - points_[piece].x;
+  if (!(want > 0.0)) return 0.0;
+  if (want >= length) return 1.0;
+  const double one = pieces_[piece].start.x, two = length + pieces_[piece].end.x;
   // Newton's steps, and half of what is left where one leads out of it, until no number is left
   // between.
   double low = 0.0, high = 1.0, t = want / length;
   while (true) {
-    const double off = along(one, two, length, t) - want;
+    const double off = CubicAt(one, two, length, t) - want;
     if (off == 0.0) break;
     (off < 0.0 ? low : high) = t;
-    const double s = 1.0 - t;
-    const double slope = 3.0 * (s * s * one + 2.0 * s * t * (two - one) + t * t * (length - two));
-    double better = t - off / slope;
+    double better = t - off / CubicWay(one, two, length, t);
     if (better == t) break;
     if (!(better > low && better < high)) better = 0.5 * (low + high);
     if (better == low || better == high) break;
     t = better;
   }
-  const double rise = b.value - a.value;
-  return a.value + along(piece.start.value, rise + piece.end.value, rise, t);
+  return t;
+}
+
+double Line::At(double x) const { return At(Pace{x}, false).value; }
+
+Passing Line::At(const Pace& pace, bool before) const {
+  if (pace.x < points_.front().x) return {points_.front().value, 0.0};
+  if (pace.x > points_.back().x) return {points_.back().value, 0.0};
+  const auto next = std::upper_bound(points_.begin(), points_.end(), pace.x,
+                                     [](double x, const LinePoint& p) { return x < p.x; });
+  std::size_t i = std::min<std::size_t>(next - points_.begin(), points_.size() - 1) - 1;
+  if (before && i > 0 && pace.x == points_[i].x) --i;
+  const LinePoint &a = points_[i], &b = points_[i + 1];
+  const Piece& piece = pieces_[i];
+  const double t = Within(i, pace.x);
+  const double length = b.x - a.x, rise = b.value - a.value;
+  const double one = piece.start.x, two = length + piece.end.x;
+  const double up = piece.start.value, over = rise + piece.end.value;
+  const double value = t == 1.0 ? b.value : a.value + CubicAt(up, over, rise, t);
+  const double way = CubicWay(one, two, length, t), climbs = CubicWay(up, over, rise, t);
+  // Where both stand still, the one runs with the root of the other.
+  if (way == 0.0 && pace.first == 0.0) {
+    return {value, climbs * std::sqrt(pace.second / CubicBend(one, two, length, t))};
+  }
+  return {value, pace.first == 0.0 ? 0.0 : climbs / way * pace.first};
+}
+
+bool Line::Square(std::size_t point) const {
+  const auto before = Before(point), after = After(point);
+  return (before && before->x == 0.0) || (after && after->x == 0.0);
 }
 
 Curve Line::AsCurve() const {

@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "setuav/airframe/body.h"
+#include "setuav/airframe/lines_body.h"
 #include "setuav/core/contract.h"
 #include "setuav/core/fit.h"
 #include "setuav/core/line.h"
@@ -310,7 +311,7 @@ void BindLine(nb::module_& m) {
             return self.After(point);
           },
           "point"_a, "The arm of a point towards the one after it.")
-      .def("at", &Line::At, "x"_a)
+      .def("at", nb::overload_cast<double>(&Line::At, nb::const_), "x"_a)
       .def("as_curve", &Line::AsCurve, "The line as one curve: x is the length, y the value.");
 }
 
@@ -451,6 +452,31 @@ void BindAirframe(nb::module_& m) {
       },
       "id"_a, "component"_a, "kind"_a, "matrix"_a, "sections"_a, nb::kw_only(), "straight"_a,
       "front"_a, "rear"_a, "tolerance"_a, "The outer surface of a body through sections.");
+  m.def(
+      "build_lines_body",
+      [](const std::string& id, std::string component, std::string kind, const Matrix& matrix,
+         const Line& top, const Line& bottom, const Line& side, const Line& top_roundness,
+         const Line& bottom_roundness, double tolerance) {
+        const LinesBody body{top, bottom, side, top_roundness, bottom_roundness};
+        Part part = OrThrow([&] {
+          nb::gil_scoped_release release;
+          return BuildLinesBody(body, tolerance, id);
+        }());
+        part.component = std::move(component);
+        part.kind = std::move(kind);
+        part.matrix = matrix;
+        return part;
+      },
+      "id"_a, "component"_a, "kind"_a, "matrix"_a, nb::kw_only(), "top"_a, "bottom"_a, "side"_a,
+      "top_roundness"_a, "bottom_roundness"_a, "tolerance"_a,
+      "The outer surface of a body drawn by its outlines.");
+  m.def(
+      "roundness_line",
+      [](std::vector<LinePoint> points) { return OrThrow(RoundnessLine(std::move(points))); },
+      "points"_a, "A line of roundness, in %, held between that of a box and that of a diamond.");
+  m.def("exponent_of", &ExponentOf, "roundness"_a,
+        "The exponent of the super-ellipse whose corners are so round, in %.");
+  m.attr("MOST_ROUND") = kMostRound;
 }
 
 }  // namespace

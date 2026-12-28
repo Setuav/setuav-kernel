@@ -2,6 +2,7 @@
 
 from setuav_kernel._kernel import (
     CONTRACT,
+    MOST_ROUND,
     Arm,
     Basis,
     BodyEnd,
@@ -28,10 +29,13 @@ from setuav_kernel._kernel import (
     SurfacePoint,
     Trace,
     build_body,
+    build_lines_body,
+    exponent_of,
     interpolate,
     loft,
     mesh,
     read,
+    roundness_line,
     rows,
     sample,
     steps_within,
@@ -40,6 +44,7 @@ from setuav_kernel._kernel import (
 
 __all__ = [
     "CONTRACT",
+    "MOST_ROUND",
     "Arm",
     "Basis",
     "BodyEnd",
@@ -66,10 +71,13 @@ __all__ = [
     "SurfacePoint",
     "Trace",
     "build_body",
+    "build_lines_body",
+    "exponent_of",
     "interpolate",
     "loft",
     "mesh",
     "read",
+    "roundness_line",
     "rows",
     "sample",
     "steps_within",

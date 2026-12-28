@@ -26,6 +26,16 @@ struct LinePoint {
   std::optional<Arm> before, after;
 };
 
+// How the length runs with a parameter: where it is, and its first and second derivative there.
+struct Pace {
+  double x = 0.0, first = 1.0, second = 0.0;
+};
+
+// A value of a line, and how it changes with that parameter.
+struct Passing {
+  double value = 0.0, along = 0.0;
+};
+
 // Cubic pieces from point to point, each held by the arms at its ends. Without arms of its own
 // the line has no jump in its bend at a smooth point, unless that made it swing past the points:
 // within a rise it only rises, between two of the same value it is straight, and it goes past a
@@ -44,6 +54,12 @@ class Line {
 
   // The value at `x`; that of the nearest end where there is no line.
   double At(double x) const;
+  // The same at `pace`; at a point as the piece `before` it ends there, or as the next one starts.
+  // Where the line stands square to the length its value has a derivative only if the length stands
+  // still there; else that is no number.
+  Passing At(const Pace& pace, bool before) const;
+  // Whether the line stands square to the length at a point, on either side of it.
+  bool Square(std::size_t point) const;
   // The line as one curve: the length is its x, the value its y.
   Curve AsCurve() const;
 
@@ -52,6 +68,9 @@ class Line {
   struct Piece {
     Arm start, end;
   };
+
+  // Where in a piece, from 0 to 1, the length is `x`.
+  double Within(std::size_t piece, double x) const;
 
   Line(std::vector<LinePoint> points, std::vector<Piece> pieces)
       : points_(std::move(points)), pieces_(std::move(pieces)) {}

@@ -133,7 +133,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 | Shape | Patches |
 |---|---|
 | Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Domes and rounded ends are patches of their own. |
-| Three lines | One, split along sharp corners |
+| Three lines | One, split along sharp corners, and across where a line has a corner or runs square to the length |
 | Blended wing | One from wing to wing |
 | Lifting surface | One, split only at sharp corners along the span |
 | Round, sharp and raked tip, winglet | One, sharing the edge of the wing's tip |
@@ -148,7 +148,6 @@ Meshes, deflected controls, holes and covers, equipment, masses, materials, and 
 
 - Whether 0.02 mm of `lands_on` is sewn reliably by OpenCASCADE.
 - How closely the normals on both sides of an edge that is not sharp have to agree.
-- Whether three lines keep to 0.01 mm where a corner goes from sharp to round.
 - Version 2: the surface of a rounding as a patch that `lands_on` both parts, in place of `rounded`.
 
 ## 12. Example
