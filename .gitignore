@@ -1,0 +1,10 @@
+build/
+dist/
+out/
+.venv/
+.cache/
+.pytest_cache/
+__pycache__/
+*.so
+*.pyd
+.ruff_cache/

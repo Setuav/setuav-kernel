@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build && sudo locale-gen tr_TR.UTF-8
+      - run: uvx clang-format@21.1.8 --dry-run --Werror $(git ls-files '*.h' '*.cpp')
+      - run: cmake --preset dev-asan && cmake --build --preset dev-asan
+      - run: ctest --preset dev-asan --output-on-failure
+      - run: uv sync --group dev && uv run pytest

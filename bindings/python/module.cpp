@@ -1,0 +1,384 @@
+// The kernel in Python: the same names, numbers in and out as numpy arrays, and a ValueError for
+// what fails.
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/variant.h>
+#include <nanobind/stl/vector.h>
+
+#include <memory>
+
+#include "setuav/core/contract.h"
+#include "setuav/core/fit.h"
+#include "setuav/core/line.h"
+#include "setuav/core/mesh.h"
+
+namespace nb = nanobind;
+using namespace nb::literals;
+using namespace setuav::core;
+
+template <>
+struct nb::detail::type_caster<Vec3> {
+  NB_TYPE_CASTER(Vec3, const_name("tuple[float, float, float]"))
+
+  static handle from_cpp(Vec3 p, rv_policy, cleanup_list*) noexcept {
+    return nb::make_tuple(p.x, p.y, p.z).release();
+  }
+};
+
+namespace {
+
+static_assert(sizeof(Vec3) == 3 * sizeof(double));
+
+using Numbers = nb::ndarray<const double, nb::ndim<1>, nb::c_contig, nb::device::cpu>;
+using Places = nb::ndarray<const double, nb::shape<-1, 3>, nb::c_contig, nb::device::cpu>;
+using Rows = nb::ndarray<const double, nb::shape<-1, -1, 3>, nb::c_contig, nb::device::cpu>;
+using RowNumbers = nb::ndarray<const double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
+using NumbersView = nb::ndarray<nb::numpy, const double, nb::ndim<1>>;
+using PlacesView = nb::ndarray<nb::numpy, const double, nb::shape<-1, 3>>;
+using RowsView = nb::ndarray<nb::numpy, const double, nb::shape<-1, -1, 3>>;
+using RowNumbersView = nb::ndarray<nb::numpy, const double, nb::ndim<2>>;
+
+template <class T>
+T OrThrow(Result<T> result) {
+  if (!result) throw nb::value_error(result.error().message.c_str());
+  return *std::move(result);
+}
+
+std::span<const double> Span(const Numbers& numbers) { return {numbers.data(), numbers.size()}; }
+
+std::vector<double> Copy(const Numbers& numbers) {
+  return {numbers.data(), numbers.data() + numbers.size()};
+}
+
+std::vector<Vec3> CopyPlaces(const double* numbers, std::size_t count) {
+  std::vector<Vec3> places(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    places[i] = {numbers[3 * i], numbers[3 * i + 1], numbers[3 * i + 2]};
+  }
+  return places;
+}
+
+// An array that holds `items` itself.
+template <class Array, class T>
+Array Owned(std::vector<T> items, std::initializer_list<std::size_t> shape) {
+  auto held = std::make_unique<std::vector<T>>(std::move(items));
+  const auto* data = reinterpret_cast<const typename Array::Scalar*>(held->data());
+  nb::capsule owner(held.get(), [](void* p) noexcept { delete static_cast<std::vector<T>*>(p); });
+  held.release();
+  return Array(data, shape, owner);
+}
+
+const double* Data(const std::vector<Vec3>& places) {
+  return reinterpret_cast<const double*>(places.data());
+}
+
+NumbersView View(const std::vector<double>& numbers) {
+  return NumbersView(numbers.data(), {numbers.size()});
+}
+
+void BindShapes(nb::module_& m) {
+  nb::class_<Basis>(m, "Basis", "The B-spline functions of one degree over clamped knots.")
+      .def(
+          "__init__",
+          [](Basis* self, int degree, const Numbers& knots) {
+            new (self) Basis(OrThrow(Basis::Make(degree, Copy(knots))));
+          },
+          "degree"_a, "knots"_a)
+      .def_static(
+          "through",
+          [](int degree, const Numbers& params) {
+            return OrThrow(Basis::Through(degree, Span(params)));
+          },
+          "degree"_a, "params"_a, "The knots for a curve through as many points as `params`.")
+      .def_prop_ro("degree", &Basis::degree)
+      .def_prop_ro(
+          "knots", [](const Basis& self) { return View(self.knots()); },
+          nb::rv_policy::reference_internal)
+      .def("__len__", &Basis::size);
+
+  nb::class_<CurvePoint>(m, "CurvePoint", "A place on a curve, and the derivatives there.")
+      .def_ro("place", &CurvePoint::place)
+      .def_ro("first", &CurvePoint::first)
+      .def_ro("second", &CurvePoint::second);
+
+  nb::class_<Curve>(m, "Curve", "A NURBS curve.")
+      .def(
+          "__init__",
+          [](Curve* self, const Basis& basis, const Places& points,
+             const std::optional<Numbers>& weights) {
+            new (self)
+                Curve(OrThrow(Curve::Make(basis, CopyPlaces(points.data(), points.shape(0)),
+                                          weights ? Copy(*weights) : std::vector<double>())));
+          },
+          "basis"_a, "points"_a, "weights"_a = nb::none())
+      .def_prop_ro("basis", &Curve::basis, nb::rv_policy::reference_internal)
+      .def_prop_ro(
+          "points",
+          [](const Curve& self) {
+            return PlacesView(Data(self.points()), {self.points().size(), 3});
+          },
+          nb::rv_policy::reference_internal)
+      .def_prop_ro(
+          "weights",
+          [](const Curve& self) -> std::optional<NumbersView> {
+            if (self.weights().empty()) return std::nullopt;
+            return View(self.weights());
+          },
+          nb::rv_policy::reference_internal)
+      .def("at", &Curve::At, "t"_a);
+
+  nb::class_<SurfacePoint>(m, "SurfacePoint", "A place on a surface, and the derivatives there.")
+      .def_ro("place", &SurfacePoint::place)
+      .def_ro("u", &SurfacePoint::u)
+      .def_ro("v", &SurfacePoint::v)
+      .def_ro("uu", &SurfacePoint::uu)
+      .def_ro("uv", &SurfacePoint::uv)
+      .def_ro("vv", &SurfacePoint::vv);
+
+  nb::class_<Surface>(m, "Surface",
+                      "A NURBS surface. Its points are rows along `u`, one row for each of `v`.")
+      .def(
+          "__init__",
+          [](Surface* self, const Basis& u, const Basis& v, const Rows& points,
+             const std::optional<RowNumbers>& weights) {
+            const auto fits = [&](const auto& rows) {
+              return rows.shape(0) == static_cast<std::size_t>(v.size()) &&
+                     rows.shape(1) == static_cast<std::size_t>(u.size());
+            };
+            if (!fits(points) || (weights && !fits(*weights))) {
+              throw nb::value_error("The rows do not fit the bases");
+            }
+            std::vector<double> numbers;
+            if (weights) numbers.assign(weights->data(), weights->data() + weights->size());
+            new (self) Surface(OrThrow(
+                Surface::Make(u, v, CopyPlaces(points.data(), points.shape(0) * points.shape(1)),
+                              std::move(numbers))));
+          },
+          "u"_a, "v"_a, "points"_a, "weights"_a = nb::none())
+      .def_prop_ro("u", &Surface::u, nb::rv_policy::reference_internal)
+      .def_prop_ro("v", &Surface::v, nb::rv_policy::reference_internal)
+      .def_prop_ro(
+          "points",
+          [](const Surface& self) {
+            return RowsView(Data(self.points()), {static_cast<std::size_t>(self.v().size()),
+                                                  static_cast<std::size_t>(self.u().size()), 3});
+          },
+          nb::rv_policy::reference_internal)
+      .def_prop_ro(
+          "weights",
+          [](const Surface& self) -> std::optional<RowNumbersView> {
+            if (self.weights().empty()) return std::nullopt;
+            return RowNumbersView(self.weights().data(),
+                                  {static_cast<std::size_t>(self.v().size()),
+                                   static_cast<std::size_t>(self.u().size())});
+          },
+          nb::rv_policy::reference_internal)
+      .def("at", &Surface::At, "u"_a, "v"_a)
+      .def("normal", &Surface::Normal, "u"_a, "v"_a,
+           "The direction of `du x dv`, of length 1; all 0 where there is none.");
+}
+
+void BindWork(nb::module_& m) {
+  m.def(
+      "interpolate",
+      [](const Basis& basis, const Numbers& params, const Places& places) {
+        return OrThrow(
+            Interpolate(basis, Span(params), CopyPlaces(places.data(), places.shape(0))));
+      },
+      "basis"_a, "params"_a, "places"_a,
+      "The curve that is at each of `places` at the one of `params` beside it.");
+  m.def(
+      "loft",
+      [](const std::vector<Curve>& sections, const Numbers& at, const Basis& along) {
+        return OrThrow(Loft(sections, Span(at), along));
+      },
+      "sections"_a, "at"_a, "along"_a,
+      "The surface through `sections`, each at the one of `at` beside it.");
+  m.def(
+      "sample",
+      [](const Surface& surface, const Numbers& u, const Numbers& v) {
+        Grid grid;
+        {
+          nb::gil_scoped_release release;
+          grid = Sample(surface, Span(u), Span(v));
+        }
+        return std::pair(Owned<RowsView>(std::move(grid.places), {v.size(), u.size(), 3}),
+                         Owned<RowsView>(std::move(grid.normals), {v.size(), u.size(), 3}));
+      },
+      "surface"_a, "u"_a, "v"_a,
+      "The places and the normals where lines of `u` and of `v` cross, in rows along `u`.");
+  m.def(
+      "steps_within",
+      [](const Surface& surface, double tolerance) {
+        Steps steps = OrThrow([&] {
+          nb::gil_scoped_release release;
+          return StepsWithin(surface, tolerance);
+        }());
+        const std::size_t across = steps.u.size(), along = steps.v.size();
+        return std::pair(Owned<NumbersView>(std::move(steps.u), {across}),
+                         Owned<NumbersView>(std::move(steps.v), {along}));
+      },
+      "surface"_a, "tolerance"_a,
+      "Where lines of `u` and of `v` stand for triangles that stay within `tolerance`.");
+  m.def(
+      "mesh",
+      [](const Surface& surface, const Numbers& u, const Numbers& v) {
+        Mesh mesh;
+        {
+          nb::gil_scoped_release release;
+          mesh = Triangulate(Sample(surface, Span(u), Span(v)));
+        }
+        using Triangles = nb::ndarray<nb::numpy, const std::int32_t, nb::shape<-1, 3>>;
+        const std::size_t places = mesh.places.size(), triangles = mesh.triangles.size();
+        return nb::typed<nb::tuple, PlacesView, PlacesView, Triangles>(
+            nb::make_tuple(Owned<PlacesView>(std::move(mesh.places), {places, 3}),
+                           Owned<PlacesView>(std::move(mesh.normals), {places, 3}),
+                           Owned<Triangles>(std::move(mesh.triangles), {triangles, 3})));
+      },
+      "surface"_a, "u"_a, "v"_a, "The places, their normals and the triangles between them.");
+}
+
+void BindLine(nb::module_& m) {
+  nb::class_<Arm>(m, "Arm", "Where an arm ends, seen from its point.")
+      .def(nb::init<double, double>(), "x"_a, "value"_a)
+      .def_ro("x", &Arm::x)
+      .def_ro("value", &Arm::value);
+
+  nb::class_<LinePoint>(m, "LinePoint",
+                        "A point of a line; the line finds the arms that are not given.")
+      .def(nb::init<double, double, bool, std::optional<Arm>, std::optional<Arm>>(), "x"_a,
+           "value"_a, "smooth"_a = true, "before"_a = nb::none(), "after"_a = nb::none())
+      .def_ro("x", &LinePoint::x)
+      .def_ro("value", &LinePoint::value)
+      .def_ro("smooth", &LinePoint::smooth)
+      .def_ro("before", &LinePoint::before)
+      .def_ro("after", &LinePoint::after);
+
+  const auto within = [](const Line& line, std::size_t point) {
+    if (point >= line.points().size()) throw nb::index_error("The line has no such point");
+  };
+  nb::class_<Line>(m, "Line", "A line through points with an arm to each side.")
+      .def(
+          "__init__",
+          [](Line* self, std::vector<LinePoint> points) {
+            new (self) Line(OrThrow(Line::Make(std::move(points))));
+          },
+          "points"_a)
+      .def_prop_ro("points", &Line::points, nb::rv_policy::reference_internal)
+      .def(
+          "before",
+          [within](const Line& self, std::size_t point) {
+            within(self, point);
+            return self.Before(point);
+          },
+          "point"_a, "The arm of a point towards the one before it.")
+      .def(
+          "after",
+          [within](const Line& self, std::size_t point) {
+            within(self, point);
+            return self.After(point);
+          },
+          "point"_a, "The arm of a point towards the one after it.")
+      .def("at", &Line::At, "x"_a)
+      .def("as_curve", &Line::AsCurve, "The line as one curve: x is the length, y the value.");
+}
+
+void BindContract(nb::module_& m) {
+  m.attr("CONTRACT") = kContract;
+
+  nb::class_<Patch>(m, "Patch").def_ro("id", &Patch::id).def_ro("surface", &Patch::surface);
+  nb::class_<SharedEdge>(m, "SharedEdge", "Two edges of a part that are one.")
+      .def_ro("between", &SharedEdge::between)
+      .def_ro("sharp", &SharedEdge::sharp);
+  nb::enum_<End>(m, "End", "How a part ends along `v`.")
+      .value("FLAT", End::kFlat)
+      .value("POINT", End::kPoint)
+      .value("JOINED", End::kJoined)
+      .value("OPEN", End::kOpen);
+  nb::class_<Profile>(m, "Profile")
+      .def_ro("shape", &Profile::shape)
+      .def_ro("sizes", &Profile::sizes);
+  nb::class_<Station>(m, "Station")
+      .def_ro("patch", &Station::patch)
+      .def_ro("v", &Station::v)
+      .def_ro("position", &Station::position)
+      .def_ro("rotation", &Station::rotation)
+      .def_ro("leading_edge", &Station::leading_edge)
+      .def_ro("chord", &Station::chord)
+      .def_ro("twist", &Station::twist)
+      .def_ro("profile", &Station::profile);
+  nb::class_<Control>(m, "Control")
+      .def_ro("component", &Control::component)
+      .def_ro("span", &Control::span)
+      .def_ro("hinge", &Control::hinge);
+  nb::class_<Skeleton>(m, "Skeleton")
+      .def_ro("stations", &Skeleton::stations)
+      .def_ro("lines", &Skeleton::lines)
+      .def_ro("controls", &Skeleton::controls);
+  nb::class_<Part>(m, "Part")
+      .def_ro("id", &Part::id)
+      .def_ro("component", &Part::component)
+      .def_ro("kind", &Part::kind)
+      .def_ro("matrix", &Part::matrix)
+      .def_ro("patches", &Part::patches)
+      .def_ro("edges", &Part::edges)
+      .def_ro("ends", &Part::ends)
+      .def_ro("skeleton", &Part::skeleton);
+  nb::class_<MirroredPart>(m, "MirroredPart")
+      .def_ro("id", &MirroredPart::id)
+      .def_ro("component", &MirroredPart::component)
+      .def_ro("mirror_of", &MirroredPart::mirror_of)
+      .def_ro("matrix", &MirroredPart::matrix);
+
+  nb::class_<SharesEdge>(m, "SharesEdge").def_ro("a", &SharesEdge::a).def_ro("b", &SharesEdge::b);
+  nb::class_<Trace>(m, "Trace").def_ro("patch", &Trace::patch).def_ro("curve", &Trace::curve);
+  nb::class_<LandsOn>(m, "LandsOn")
+      .def_ro("part", &LandsOn::part)
+      .def_ro("host", &LandsOn::host)
+      .def_ro("trace", &LandsOn::trace)
+      .def_ro("within", &LandsOn::within);
+  nb::class_<Enters>(m, "Enters").def_ro("part", &Enters::part).def_ro("host", &Enters::host);
+  nb::class_<Rounded>(m, "Rounded")
+      .def_ro("part", &Rounded::part)
+      .def_ro("host", &Rounded::host)
+      .def_ro("radius", &Rounded::radius);
+
+  nb::class_<Document>(m, "Document", "The outer surface of an airframe: docs/oml-contract.md.")
+      .def_ro("kernel", &Document::kernel)
+      .def_ro("tolerance", &Document::tolerance)
+      .def_ro("parts", &Document::parts)
+      .def_ro("mirrored", &Document::mirrored)
+      .def_ro("joints", &Document::joints);
+
+  m.def(
+      "read",
+      [](nb::bytes file) {
+        const std::span bytes(static_cast<const std::byte*>(file.data()), file.size());
+        return OrThrow([&] {
+          nb::gil_scoped_release release;
+          return Read(bytes);
+        }());
+      },
+      "file"_a, "The document of a file.");
+  m.def(
+      "write",
+      [](const Document& document) {
+        const auto file = OrThrow(Write(document));
+        return nb::bytes(file.data(), file.size());
+      },
+      "document"_a, "The file of a document.");
+}
+
+}  // namespace
+
+NB_MODULE(_kernel, m) {
+  BindShapes(m);
+  BindWork(m);
+  BindLine(m);
+  BindContract(m);
+}

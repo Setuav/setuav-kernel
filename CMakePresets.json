@@ -1,0 +1,19 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {"major": 3, "minor": 24, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "dev-asan",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/dev-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "SETUAV_KERNEL_TESTS": "ON",
+        "SETUAV_KERNEL_SANITIZE": "ON"
+      }
+    }
+  ],
+  "buildPresets": [{"name": "dev-asan", "configurePreset": "dev-asan"}],
+  "testPresets": [{"name": "dev-asan", "configurePreset": "dev-asan"}]
+}
