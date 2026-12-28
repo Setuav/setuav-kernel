@@ -6,6 +6,7 @@
 #include <cmath>
 #include <random>
 
+#include "setuav/core/mesh.h"
 #include "shapes.h"
 
 using namespace setuav::airframe;
@@ -214,6 +215,35 @@ TEST_CASE("A ball rounds the edges of a box, which meet in a mitre", "[body]") {
   CHECK(std::abs(deepest - ball) <= kTolerance);
 }
 
+TEST_CASE("A ball larger than the corners of a box turns them sharp towards its end", "[body]") {
+  const double corner = 5.0, ball = GENERATE(5.2, 10.0, 19.0);
+  const Part part =
+      Built({{At(0, Box(60, 40, corner)), At(150, Box(60, 40, corner))}, true, {{}, ball}, {}});
+  double sharpest = INFINITY;
+  for (int strip = 0; strip < 8; ++strip) {
+    const Surface& edge = PatchOf(part, "body/front/" + std::to_string(strip)).surface;
+    for (double u : Places(edge.u(), 4)) {
+      for (double v : Places(edge.v(), 4)) {
+        const Vec3 at = edge.At(u, v).place;
+        const double side = 30.0 - std::abs(at.y), top = 20.0 - std::abs(at.z);
+        // How far in the outline lies there whose corners are as much tighter as it is farther in.
+        double in = 0.0, beyond = ball;
+        for (double middle = 0.5 * ball; in < middle && middle < beyond;
+             middle = 0.5 * (in + beyond)) {
+          const double radius = corner * (1.0 - middle / ball), reach = middle + radius;
+          const bool outside =
+              std::hypot(std::max(reach - side, 0.0), std::max(reach - top, 0.0)) > radius;
+          (outside ? beyond : in) = middle;
+        }
+        CHECK(std::abs(std::hypot(ball - in, ball - at.x) - ball) <= kTolerance);
+      }
+    }
+    const double length = Length(edge.At(1.0, 0.0).place - edge.At(0.0, 0.0).place);
+    sharpest = std::min(sharpest, length);
+  }
+  CHECK(sharpest <= Rounding(8) * 60.0);  // The corners at the end.
+}
+
 TEST_CASE("A dome closes a skin at its tip without a sharp line", "[body]") {
   const double dome = GENERATE(0.6, 1.0, 1.4);
   const Part part =
@@ -322,6 +352,47 @@ TEST_CASE("Bodies of any outlines build a surface that the contract holds", "[bo
     INFO("body " << n);
     Built(body);
   }
+}
+
+TEST_CASE("The rows of a body go through all of its patches and its sections", "[body]") {
+  const Body body{
+      {At(0, Round(40)), At(60, Box(70, 50, 9), 3), At(200, Super(60, 60, 2, 3)), At(280, Point())},
+      false,
+      {{}, 4.0},
+      {0.8, 0.0}};
+  const Part part = Built(body);
+  const double tolerance = GENERATE(0.5, 0.05);
+  const auto rows = RowsWithin(part, tolerance);
+  REQUIRE(rows);
+  const std::size_t across = rows->around.size(), along = rows->along.size();
+  REQUIRE(rows->places.size() == across * along);
+  CHECK(std::is_sorted(rows->around.begin(), rows->around.end()));
+  CHECK(std::is_sorted(rows->along.begin(), rows->along.end()));
+  CHECK(rows->around.back() == 8.0);
+  CHECK(rows->along.back() == 4.0);  // The rounded front and what leads on, the skin, the dome.
+  double inside = 0.0, area = 0.0;
+  for (std::size_t j = 0; j < along; ++j) {
+    const auto row = rows->places.begin() + static_cast<std::ptrdiff_t>(j * across);
+    CHECK(row[0] == row[across - 1]);
+    if (j + 1 == along) continue;
+    for (std::size_t i = 0; i + 1 < across; ++i) {
+      const Vec3 a = row[i], b = row[i + 1], c = row[across + i + 1], d = row[across + i];
+      const Vec3 twice = Cross(b - a, c - a) + Cross(c - a, d - a);
+      const Vec3 middle = 0.25 * (a + b + c + d);
+      inside += 0.25 * (middle.y * twice.y + middle.z * twice.z);
+      area += 0.5 * (Length(Cross(b - a, c - a)) + Length(Cross(c - a, d - a)));
+    }
+  }
+  CHECK(std::abs(inside - VolumeOf(part)) <= tolerance * area);
+  REQUIRE(rows->stations.size() == body.sections.size());
+  for (std::size_t k = 1; k + 1 < body.sections.size(); ++k) {
+    const Vec3 off = rows->places[rows->stations[k] * across] - body.sections[k].position;
+    CHECK(LeastOff(body.sections[k].profile, off.y, off.z) <= kTolerance);
+  }
+  // Without the edge that joins two patches there are no rows.
+  Part torn = part;
+  torn.edges.erase(torn.edges.begin() + 1);
+  CHECK_FALSE(RowsWithin(torn, tolerance));
 }
 
 TEST_CASE("A body that encloses nothing is refused", "[body]") {

@@ -234,6 +234,24 @@ void BindWork(nb::module_& m) {
       "surface"_a, "tolerance"_a,
       "Where lines of `u` and of `v` stand for triangles that stay within `tolerance`.");
   m.def(
+      "rows",
+      [](const Part& part, double tolerance) {
+        PartRows rows = OrThrow([&] {
+          nb::gil_scoped_release release;
+          return RowsWithin(part, tolerance);
+        }());
+        const std::size_t around = rows.around.size(), along = rows.along.size();
+        return nb::typed<nb::tuple, RowsView, NumbersView, NumbersView, nb::tuple>(
+            nb::make_tuple(Owned<RowsView>(std::move(rows.places), {along, around, 3}),
+                           Owned<NumbersView>(std::move(rows.around), {around}),
+                           Owned<NumbersView>(std::move(rows.along), {along}),
+                           nb::tuple(nb::cast(rows.stations))));
+      },
+      "part"_a, "tolerance"_a,
+      "Places on all patches of a part in rows around it, whose triangles stay within "
+      "`tolerance`; where they are around and along it, by the number of the patch and how far "
+      "on in it; and the rows of its stations.");
+  m.def(
       "mesh",
       [](const Surface& surface, const Numbers& u, const Numbers& v) {
         Mesh mesh;

@@ -524,26 +524,59 @@ Result<Facing> FacingOutlines(std::span<const Profile> profiles) {
   return facing;
 }
 
+std::optional<std::pair<std::size_t, std::size_t>> CornerOf(const Outline& outline, std::size_t i) {
+  const std::size_t count = outline.edges.size();
+  const auto same = [&](std::size_t a, std::size_t b) {
+    const auto *one = std::get_if<Arc>(&outline.edges[a].shape),
+               *other = std::get_if<Arc>(&outline.edges[b].shape);
+    return one && other && one->from == other->from && one->centre.y == other->centre.y &&
+           one->centre.z == other->centre.z;
+  };
+  const auto* arc = std::get_if<Arc>(&outline.edges[i].shape);
+  if (!arc || !(arc->sweep > 0.0)) return std::nullopt;
+  std::size_t first = i, last = i;
+  while (same((first + count - 1) % count, i) && (first + count - 1) % count != last) {
+    first = (first + count - 1) % count;
+  }
+  while (same((last + 1) % count, i) && (last + 1) % count != first) last = (last + 1) % count;
+  return std::pair(first, last);
+}
+
 double LargestBall(const Outline& outline, double tolerance) {
   double least = INFINITY;
   const std::size_t count = outline.edges.size();
-  // How much of a flat a ball of radius 1 leaves out at the corner before edge `i`.
-  const auto left_out = [&](std::size_t i) {
-    if (!outline.corners[i]) return 0.0;
+  // A corner takes `share` of the radius from a flat beside it, less that much of its own.
+  struct Taken {
+    double share = 0.0, radius = 0.0;
+  };
+  const auto sharp = [&](std::size_t i) {
     const Planar in = outline.edges[(i + count - 1) % count].At(1.0).along;
     const Planar out = outline.edges[i].At(0.0).along;
-    return std::tan(0.5 * std::atan2(Cross(in, out), Dot(in, out)));
+    return Taken{std::tan(0.5 * std::atan2(Cross(in, out), Dot(in, out))), 0.0};
+  };
+  const auto taken = [&](std::size_t corner, std::size_t beside) {
+    if (outline.corners[corner]) return sharp(corner);
+    if (!CornerOf(outline, beside)) return Taken{};
+    const Arc& arc = std::get<Arc>(outline.edges[beside].shape);
+    return Taken{std::tan(0.5 * arc.sweep), arc.radius};
   };
   for (std::size_t i = 0; i < count; ++i) {
     const Edge& edge = outline.edges[i];
-    if (const auto* flat = std::get_if<Flat>(&edge.shape)) {
-      const double both = left_out(i) + left_out((i + 1) % count);
-      const double length = (edge.to - edge.from) * Length(flat->end - flat->start);
-      if (both > 0.0) least = std::min(least, length / both);
-    } else if (const auto* arc = std::get_if<Arc>(&edge.shape)) {
-      if (arc->sweep > 0.0) least = std::min(least, arc->radius);
-    } else {
+    if (std::holds_alternative<Oval>(edge.shape)) {
       least = std::min(least, LargestIn(std::get<Oval>(edge.shape), tolerance));
+    }
+    const auto* flat = std::get_if<Flat>(&edge.shape);
+    if (!flat) continue;
+    const double length = (edge.to - edge.from) * Length(flat->end - flat->start);
+    Taken a = taken(i, (i + count - 1) % count), b = taken((i + 1) % count, (i + 1) % count);
+    if (a.radius > b.radius) std::swap(a, b);
+    // The ball is larger than the smaller corner alone, or than both.
+    const double left = length + a.share * a.radius;
+    const double alone = a.share > 0.0 ? left / a.share : INFINITY;
+    if (alone <= b.radius || !(a.share + b.share > 0.0)) {
+      least = std::min(least, alone);
+    } else {
+      least = std::min(least, (left + b.share * b.radius) / (a.share + b.share));
     }
   }
   return least;

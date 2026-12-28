@@ -5,7 +5,10 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <numeric>
+#include <optional>
+#include <string>
 
 #include "blossom.h"
 
@@ -73,21 +76,59 @@ Polynomial<Vec3> Less(Polynomial<Vec3> a, double times, const Polynomial<Vec3>& 
   return a;
 }
 
-double LongestOf(const Polynomial<Vec3>& of) {
+// The ways that the triangles over two spans face: at most `slope` steep against `axis`.
+struct Faces {
+  Vec3 axis;
+  double slope;
+
+  // How far a place that `off` leads to is from such triangles, if it starts on one: as far as it
+  // leads away from them, and as they rise or fall below it on the way beside.
+  double Away(Vec3 off) const {
+    const double up = Dot(off, axis);
+    return std::abs(up) + slope * Length(off - up * axis);
+  }
+};
+
+// The sides of a triangle go the ways of `du` and `dv` on the average, so it faces between the
+// products of their coefficients. None if these are half a right angle apart or more, where
+// `Faces` tells nothing better than the whole distance.
+std::optional<Faces> FacesOf(const Polynomial<Vec3>& du, const Polynomial<Vec3>& dv) {
+  const Vec3 middle = Cross(std::accumulate(du.values.begin(), du.values.end(), Vec3{}),
+                            std::accumulate(dv.values.begin(), dv.values.end(), Vec3{}));
+  if (!(Length(middle) > 0.0)) return std::nullopt;
+  Faces faces{(1.0 / Length(middle)) * middle, 0.0};
+  for (Vec3 a : du.values) {
+    for (Vec3 b : dv.values) {
+      const Vec3 way = Cross(a, b);
+      const double up = Dot(way, faces.axis), beside = Length(way - up * faces.axis);
+      if (up == 0.0 && beside == 0.0) continue;  // A side that is a point.
+      if (!(beside < up)) return std::nullopt;
+      faces.slope = std::max(faces.slope, beside / up);
+    }
+  }
+  return faces;
+}
+
+double Longest(Vec3 off, const std::optional<Faces>& faces) {
+  return faces ? faces->Away(off) : Length(off);
+}
+
+double LongestOf(const Polynomial<Vec3>& of, const std::optional<Faces>& faces) {
   double most = 0.0;
-  for (Vec3 value : of.values) most = std::max(most, Length(value));
+  for (Vec3 value : of.values) most = std::max(most, Longest(value, faces));
   return most;
 }
 
 // The most that a / b reaches for a `b` above 0: with both of one degree, it stays among the
 // quotients of their coefficients.
-double LongestOf(const Polynomial<Vec3>& a, const Polynomial<double>& b) {
+double LongestOf(const Polynomial<Vec3>& a, const Polynomial<double>& b,
+                 const std::optional<Faces>& faces) {
   Polynomial<double> one{b.p - a.p, b.q - a.q};
   std::fill(one.values.begin(), one.values.end(), 1.0);
   const Polynomial<Vec3> raised = a * one;
   double most = 0.0;
   for (std::size_t i = 0; i < b.values.size(); ++i) {
-    most = std::max(most, Length(raised.values[i]) / b.values[i]);
+    most = std::max(most, Longest(raised.values[i], faces) / b.values[i]);
   }
   return most;
 }
@@ -146,18 +187,29 @@ struct Bends {
   double uu, uv, vv;
 };
 
-Bends BendsOf(const Surface& surface, const Span& u, const Span& v) {
+// They lead off the triangles: as far as they reach at all, and if these face about one way, as
+// far as that takes a place away from them.
+std::vector<Bends> BendsOf(const Surface& surface, const Span& u, const Span& v) {
   const int p = surface.u().degree(), q = surface.v().degree();
   const auto& points = surface.points();
   const auto& weights = surface.weights();
   // What rounding may add, as they are differences of four places.
   const double rounding = 4.0 * surface.off().place;
+  std::vector<Bends> both;
+  const auto add = [&](const auto& du, const auto& dv, const auto& most) {
+    both.push_back(most(std::optional<Faces>()));
+    if (const auto faces = FacesOf(du, dv)) both.push_back(most(faces));
+  };
   if (weights.empty()) {
     const auto place =
         Over<Vec3>(u, p, v, q, [&](int i, int j) { return points[surface.Index(i, j)]; });
-    const auto du = AlongU(place);
-    return {LongestOf(AlongU(du)) + rounding, LongestOf(AlongV(du)) + rounding,
-            LongestOf(AlongV(AlongV(place))) + rounding};
+    const auto du = AlongU(place), dv = AlongV(place);
+    const auto uu = AlongU(du), uv = AlongV(du), vv = AlongV(dv);
+    add(du, dv, [&](const std::optional<Faces>& faces) {
+      return Bends{LongestOf(uu, faces) + rounding, LongestOf(uv, faces) + rounding,
+                   LongestOf(vv, faces) + rounding};
+    });
+    return both;
   }
   // With S = A / w and N = A_u w - A w_u, S_u is N / w^2 and
   // S_uu = (N_u w - 2 N w_u) / w^3, S_uv = (N_v w - 2 N w_v) / w^3; so along v too.
@@ -171,12 +223,14 @@ Bends BendsOf(const Surface& surface, const Span& u, const Span& v) {
   const auto one_u = Less(AlongU(place) * weight, 1.0, place * weight_u);
   const auto one_v = Less(AlongV(place) * weight, 1.0, place * weight_v);
   const auto cube = weight * weight * weight;
-  const auto bend = [&](const Polynomial<Vec3>& slope, const Polynomial<Vec3>& one,
-                        const Polynomial<double>& weight_slope) {
-    return LongestOf(Less(slope * weight, 2.0, one * weight_slope), cube) + rounding;
-  };
-  return {bend(AlongU(one_u), one_u, weight_u), bend(AlongV(one_u), one_u, weight_v),
-          bend(AlongV(one_v), one_v, weight_v)};
+  const auto uu = Less(AlongU(one_u) * weight, 2.0, one_u * weight_u);
+  const auto uv = Less(AlongV(one_u) * weight, 2.0, one_u * weight_v);
+  const auto vv = Less(AlongV(one_v) * weight, 2.0, one_v * weight_v);
+  add(one_u, one_v, [&](const std::optional<Faces>& faces) {
+    return Bends{LongestOf(uu, cube, faces) + rounding, LongestOf(uv, cube, faces) + rounding,
+                 LongestOf(vv, cube, faces) + rounding};
+  });
+  return both;
 }
 
 // Into how many parts two spans have to be cut along `u` and along `v`, before rounding up, for
@@ -212,32 +266,184 @@ std::vector<double> Divided(const std::vector<double>& breaks, const std::vector
   return steps;
 }
 
-}  // namespace
+// Into how many steps each polynomial of a surface is cut.
+struct Counts {
+  std::vector<double> u, v;
+};
 
 // A triangle over half a rectangle with the sides a and b is off its surface by at most
 // (a^2 |Suu| + 2 a b |Suv| + b^2 |Svv|) / 8 (Filip, Magedson and Markot, Surface Algorithms Using
 // Bounds on Derivatives, Computer Aided Geometric Design 3, 1986).
-Result<Steps> StepsWithin(const Surface& surface, double tolerance) {
+Result<Counts> CountsWithin(const Surface& surface, double tolerance) {
   if (!(tolerance > surface.off().place)) {
     return Error{"The tolerance is finer than the places of the surface are known"};
   }
   const std::vector<Span> across = SpansOf(surface.u()), along = SpansOf(surface.v());
-  std::vector<double> columns(across.size(), 1.0), rows(along.size(), 1.0);
+  Counts counts{std::vector<double>(across.size(), 1.0), std::vector<double>(along.size(), 1.0)};
   for (std::size_t j = 0; j < along.size(); ++j) {
     for (std::size_t i = 0; i < across.size(); ++i) {
-      const Parts parts = PartsFor(BendsOf(surface, across[i], along[j]), 8.0 * tolerance);
-      // So written that what is no number stays there, for the check below.
-      if (!(parts.u <= columns[i])) columns[i] = std::ceil(parts.u);
-      if (!(parts.v <= rows[j])) rows[j] = std::ceil(parts.v);
+      const std::vector<Bends> bends = BendsOf(surface, across[i], along[j]);
+      Parts parts = PartsFor(bends[0], 8.0 * tolerance);
+      if (bends.size() > 1) {
+        const Parts facing = PartsFor(bends[1], 8.0 * tolerance);
+        if (facing.u * facing.v < parts.u * parts.v) parts = facing;
+      }
+      // So written that what is no number stays there, for the check of all of them.
+      if (!(parts.u <= counts.u[i])) counts.u[i] = std::ceil(parts.u);
+      if (!(parts.v <= counts.v[j])) counts.v[j] = std::ceil(parts.v);
     }
   }
-  const auto places = [](const std::vector<double>& counts) {
-    return std::accumulate(counts.begin(), counts.end(), 1.0);
-  };
-  if (!(places(columns) * places(rows) <= std::numeric_limits<std::int32_t>::max())) {
-    return Error{"The tolerance asks for more triangles than a mesh can number"};
+  return counts;
+}
+
+double SumOf(const std::vector<double>& counts) {
+  return std::accumulate(counts.begin(), counts.end(), 1.0);
+}
+
+std::optional<Error> TooMany(double across, double along) {
+  if (across * along <= std::numeric_limits<std::int32_t>::max()) return std::nullopt;
+  return Error{"The tolerance asks for more triangles than a mesh can number"};
+}
+
+// The patches of a part as they lie side by side: by band along it, and in a band by strip.
+struct Patches {
+  std::vector<const Patch*> all;
+  std::size_t strips = 0, bands = 0;
+
+  const Patch& At(std::size_t band, std::size_t strip) const { return *all[band * strips + strip]; }
+};
+
+Result<Patches> SideBySide(const Part& part) {
+  std::map<std::string, std::string> joined;
+  for (const SharedEdge& edge : part.edges) {
+    joined[edge.between[0]] = edge.between[1];
+    joined[edge.between[1]] = edge.between[0];
   }
-  return Steps{Divided(surface.u().Breaks(), columns), Divided(surface.v().Breaks(), rows)};
+  std::map<std::string, const Patch*> left;
+  for (const Patch& patch : part.patches) left[patch.id] = &patch;
+  // The patch whose edge `there` is the edge `here` of `id`; none if it has no such.
+  const auto next = [&](const std::string& id, const char* here, const std::string& there) {
+    const auto found = joined.find(id + here);
+    if (found == joined.end() || !found->second.ends_with(there)) return std::string();
+    return found->second.substr(0, found->second.size() - there.size());
+  };
+  const Error none{part.id + ": its patches do not lie in rows"};
+  Patches patches;
+  std::string start = part.patches.empty() ? "" : part.patches[0].id;
+  while (!start.empty()) {
+    std::size_t strips = 0;
+    for (std::string id = start; !id.empty() && (strips == 0 || id != start);
+         id = next(id, ":u1", ":u0")) {
+      // Each comes once, and behind the one of its strip in the band before.
+      const auto found = left.find(id);
+      if (found == left.end()) return none;
+      if (patches.bands > 0) {
+        if (strips == patches.strips) return none;
+        const Patch& before = patches.At(patches.bands - 1, strips);
+        if (next(before.id, ":v1", ":v0") != id) return none;
+      }
+      patches.all.push_back(found->second);
+      left.erase(found);
+      ++strips;
+    }
+    if (patches.bands == 0) patches.strips = strips;
+    if (strips != patches.strips) return none;
+    ++patches.bands;
+    start = next(start, ":v1", ":v0");
+  }
+  if (patches.bands == 0 || !left.empty()) return none;
+  return patches;
+}
+
+// The steps of patches one behind the other, as one: where one of them ends the next one starts.
+// The number of a patch counts for the length of its own.
+std::vector<double> Joined(const std::vector<std::vector<double>>& steps) {
+  std::vector<double> all;
+  for (std::size_t i = 0; i < steps.size(); ++i) {
+    const double from = steps[i].front(), length = steps[i].back() - from;
+    for (std::size_t k = i == 0 ? 0 : 1; k < steps[i].size(); ++k) {
+      all.push_back(static_cast<double>(i) + (steps[i][k] - from) / length);
+    }
+  }
+  return all;
+}
+
+}  // namespace
+
+Result<Steps> StepsWithin(const Surface& surface, double tolerance) {
+  const auto counts = CountsWithin(surface, tolerance);
+  if (!counts) return counts.error();
+  if (auto error = TooMany(SumOf(counts->u), SumOf(counts->v))) return *error;
+  return Steps{Divided(surface.u().Breaks(), counts->u), Divided(surface.v().Breaks(), counts->v)};
+}
+
+Result<PartRows> RowsWithin(const Part& part, double tolerance) {
+  const auto patches = SideBySide(part);
+  if (!patches) return patches.error();
+  // Patches that share an edge have the same knots along it, so their counts belong together.
+  std::vector<Counts> counts;
+  for (const Patch* patch : patches->all) {
+    auto own = CountsWithin(patch->surface, tolerance);
+    if (!own) return own.error();
+    counts.push_back(*std::move(own));
+  }
+  const auto raise = [](std::vector<double>& to, const std::vector<double>& by) {
+    to.resize(by.size(), 1.0);
+    for (std::size_t i = 0; i < by.size(); ++i) {
+      if (!(by[i] <= to[i])) to[i] = by[i];
+    }
+  };
+  std::vector<std::vector<double>> u(patches->strips), v(patches->bands);
+  for (std::size_t i = 0; i < counts.size(); ++i) {
+    raise(u[i % patches->strips], counts[i].u);
+    raise(v[i / patches->strips], counts[i].v);
+  }
+  double across = 0.0, along = 0.0;
+  for (const auto& own : u) across += SumOf(own);
+  for (const auto& own : v) along += SumOf(own);
+  if (auto error = TooMany(across, along)) return *error;
+  for (std::size_t strip = 0; strip < u.size(); ++strip) {
+    u[strip] = Divided(patches->At(0, strip).surface.u().Breaks(), u[strip]);
+  }
+  for (std::size_t band = 0; band < v.size(); ++band) {
+    v[band] = Divided(patches->At(band, 0).surface.v().Breaks(), v[band]);
+  }
+  std::vector<std::size_t> bands;  // Of the stations, each of which gets a row.
+  for (const Station& station : part.skeleton.stations) {
+    const auto found = std::find_if(patches->all.begin(), patches->all.end(),
+                                    [&](const Patch* patch) { return patch->id == station.patch; });
+    if (found == patches->all.end()) return Error{part.id + " has no patch " + station.patch};
+    bands.push_back((found - patches->all.begin()) / patches->strips);
+    std::vector<double>& steps = v[bands.back()];
+    const auto place = std::lower_bound(steps.begin(), steps.end(), station.v);
+    if (place == steps.end() || *place != station.v) steps.insert(place, station.v);
+  }
+
+  PartRows rows{Joined(u), Joined(v), {}, {}};
+  rows.places.resize(rows.around.size() * rows.along.size());
+  std::vector<std::size_t> starts;  // Of the bands, in rows.
+  std::size_t row = 0;
+  for (std::size_t band = 0; band < v.size(); ++band) {
+    starts.push_back(row);
+    std::size_t column = 0;
+    for (std::size_t strip = 0; strip < u.size(); ++strip) {
+      const Grid grid = Sample(patches->At(band, strip).surface, u[strip], v[band]);
+      const std::size_t count = u[strip].size();
+      for (std::size_t j = 0; j < v[band].size(); ++j) {
+        std::copy_n(grid.places.begin() + static_cast<std::ptrdiff_t>(j * count), count,
+                    rows.places.begin() +
+                        static_cast<std::ptrdiff_t>((row + j) * rows.around.size() + column));
+      }
+      column += count - 1;
+    }
+    row += v[band].size() - 1;
+  }
+  for (std::size_t i = 0; i < bands.size(); ++i) {
+    const std::vector<double>& steps = v[bands[i]];
+    const auto place = std::lower_bound(steps.begin(), steps.end(), part.skeleton.stations[i].v);
+    rows.stations.push_back(starts[bands[i]] + static_cast<std::size_t>(place - steps.begin()));
+  }
+  return rows;
 }
 
 Mesh Triangulate(const Grid& grid) {

@@ -44,6 +44,10 @@ struct Ball {
   double Deep(const Rib& rib, double v) const;
 };
 
+// `arcs` of a corner that is tighter than the ball, or of a flat where such a one starts. Towards
+// the flat end the corner grows ever tighter, until it is sharp at `tip`.
+Arcs Tightened(Arcs arcs, core::Vec3 tip);
+
 // How many cubics stand for a ball's `angle` within `tolerance`.
 int ArcsWithin(double tolerance, double radius, double angle);
 

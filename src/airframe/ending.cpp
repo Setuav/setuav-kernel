@@ -116,6 +116,21 @@ Arcs Ball::ArcsTo(const Rib& rib, double v, int count) const {
   return arcs;
 }
 
+Arcs Tightened(Arcs arcs, Vec3 tip) {
+  const Vec3 on = arcs.points.back(), out = arcs.out;
+  const double whole = Dot(on - arcs.points.front(), out);
+  // From the skin to the tip as seen along the body, in place of straight inwards.
+  const Vec3 way = tip - arcs.points.front() - whole * out;
+  for (std::size_t i = 0; i < arcs.points.size(); ++i) {
+    const double in = Dot(on - arcs.points[i], out);
+    // Where they leave the skin they are as far in as before, so they stay in the plane that
+    // touches it; else they are as much of the way in.
+    const double reach = i + 2 == arcs.points.size() ? -Dot(way, out) : whole;
+    arcs.points[i] += in * out + (in / reach) * way;
+  }
+  return arcs;
+}
+
 int ArcsWithin(double tolerance, double radius, double angle) {
   int count = 1;
   while (radius * OffCircle(angle / count) > tolerance) ++count;

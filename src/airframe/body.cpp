@@ -303,6 +303,7 @@ struct Ending {
   // At the start and at the end of each strip, and what strips that meet there agree on.
   std::vector<double> opening_starts, opening_ends, openings;
   std::vector<Arcs> starts, ends, meetings;
+  std::vector<std::optional<Vec3>> tips;  // Where a corner tighter than the ball turns sharp.
 
   // The rows of control points it adds, without the rim.
   std::size_t Rows() const {
@@ -470,12 +471,35 @@ class Builder {
         const auto& [rib, v] = touched[i];
         (i % 2 == 0 ? end->starts : end->ends).push_back(end->ball->ArcsTo(rib, v, end->arcs));
       }
+      Tighten(*end);
       for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
-        end->meetings.push_back(Meeting(end->ends[Before(strip)], end->starts[strip],
-                                        skin_.Corner(end->section, strip)));
+        Arcs before = end->ends[Before(strip)], after = end->starts[strip];
+        const auto &tip_before = end->tips[Before(strip)], &tip_after = end->tips[strip];
+        if (tip_after && !tip_before) before = Tightened(std::move(before), *tip_after);
+        if (tip_before && !tip_after) after = Tightened(std::move(after), *tip_before);
+        end->meetings.push_back(Meeting(before, after, skin_.Corner(end->section, strip)));
       }
     }
     return true;
+  }
+
+  // Lets the round corners that are tighter than the ball turn sharp towards the flat end, where
+  // the flats beside them meet.
+  void Tighten(Ending& end) const {
+    end.tips.assign(skin_.strips(), std::nullopt);
+    const Outline& outline = skin_.outlines()[end.section];
+    if (outline.edges.size() != skin_.strips()) return;
+    const std::vector<Arcs> starts = end.starts, ends = end.ends;
+    for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
+      const auto corner = CornerOf(outline, strip);
+      if (!corner) continue;
+      const double radius = std::get<Arc>(outline.edges[strip].shape).radius;
+      if (end.ball->radius <= kMostOfEnd * radius) continue;
+      const Vec3 tip = Meeting(starts[corner->first], ends[corner->second], true).points[0];
+      end.tips[strip] = tip;
+      end.starts[strip] = Tightened(starts[strip], tip);
+      end.ends[strip] = Tightened(ends[strip], tip);
+    }
   }
 
   // Finds where the patches that lead on from the roundings end: at the next section, or halfway
@@ -537,6 +561,7 @@ class Builder {
       if (end.Before(end.farthest, *v)) end.farthest = *v;
       const Arcs &start = end.starts[strip], &last = end.ends[strip];
       own = end.ball->ArcsTo(rib, *v, end.arcs);
+      if (end.tips[strip]) own = Tightened(std::move(own), *end.tips[strip]);
       own.v = shared(own.v, start.v, last.v, from.v, to.v, 1.0);
       for (std::size_t i = 0; i < own.points.size(); ++i) {
         own.points[i] +=

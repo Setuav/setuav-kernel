@@ -1,7 +1,9 @@
 #pragma once
 // The outlines of a body's sections, and which place of one faces which of the next.
+#include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -66,9 +68,13 @@ struct Facing {
 };
 core::Result<Facing> FacingOutlines(std::span<const core::Profile> profiles);
 
-// How large a ball may be to round the end of a body along `outline` without rolling into itself.
-// Nothing tighter than `tolerance` is seen.
+// How large a ball may be to round the end of a body along `outline` until one of its flats runs
+// out, or it rolls into itself on an oval. Nothing tighter than `tolerance` is seen of these.
 double LargestBall(const Outline& outline, double tolerance);
+
+// The first and the last of the edges that make the round corner which edge `i` belongs to, from
+// the first on. None if it is no part of one.
+std::optional<std::pair<std::size_t, std::size_t>> CornerOf(const Outline& outline, std::size_t i);
 
 // `profile` made larger by `across` and `up`, its corners by the smaller of them.
 core::Profile Scaled(core::Profile profile, double across, double up);
