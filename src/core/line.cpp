@@ -4,6 +4,8 @@
 #include <cmath>
 #include <map>
 
+#include "root.h"
+
 namespace setuav::core {
 namespace {
 
@@ -274,20 +276,11 @@ double Line::Within(std::size_t piece, double x) const {
   if (!(want > 0.0)) return 0.0;
   if (want >= length) return 1.0;
   const double one = pieces_[piece].start.x, two = length + pieces_[piece].end.x;
-  // Newton's steps, and half of what is left where one leads out of it, until no number is left
-  // between.
-  double low = 0.0, high = 1.0, t = want / length;
-  while (true) {
-    const double off = CubicAt(one, two, length, t) - want;
-    if (off == 0.0) break;
-    (off < 0.0 ? low : high) = t;
-    double better = t - off / CubicWay(one, two, length, t);
-    if (better == t) break;
-    if (!(better > low && better < high)) better = 0.5 * (low + high);
-    if (better == low || better == high) break;
-    t = better;
-  }
-  return t;
+  return RootOf(
+      [&](double t) {
+        return Sloped{CubicAt(one, two, length, t) - want, CubicWay(one, two, length, t)};
+      },
+      0.0, 1.0, want / length);
 }
 
 double Line::At(double x) const { return At(Pace{x}, false).value; }

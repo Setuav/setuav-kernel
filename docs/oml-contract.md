@@ -135,10 +135,15 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 | Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Domes and rounded ends are patches of their own. |
 | Three lines | One, split along sharp corners, and across where a line has a corner or runs square to the length |
 | Blended wing | One from wing to wing |
-| Lifting surface | One, split only at sharp corners along the span |
-| Round, sharp and raked tip, winglet | One, sharing the edge of the wing's tip |
+| Lifting surface | One, split where a corner is, where its rounding starts and ends, and where an airfoil starts to change into another |
+| Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip |
+| Round and sharp tip | One over a round edge, two that meet at a sharp one |
 | Straight, continuous and blended root | One, from the wing's root to the plane of symmetry or into the body |
 | Root tangent to its body | One of degree 5 in `v`. Its six rows of points are the landing line, two that follow the body's direction and bend, two that follow the wing's, and the wing's section. |
+
+On a lifting surface and what carries its section on, a place is found without searching: `u` is the root of the share of the chord that it lies behind the leading edge, above 0 on the upper side of one towards +Y and on the lower side of one towards -Y, and `v` of a lifting surface is how far y goes along the span. By the root a round nose is smooth.
+
+A round or a sharp tip closes its wing from side to side, so its `u` runs along the chord as there and its `v` over the edge: `v0` is the half of the wing's edge where `u` is above 0, `v1` the other half turned around. These are the same curves in other pieces, equal within what `double` rounds.
 
 ## 10. Not part of it
 

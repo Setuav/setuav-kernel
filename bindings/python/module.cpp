@@ -7,6 +7,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/string_view.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
@@ -14,6 +15,7 @@
 
 #include "setuav/airframe/body.h"
 #include "setuav/airframe/lines_body.h"
+#include "setuav/airframe/wing.h"
 #include "setuav/core/contract.h"
 #include "setuav/core/fit.h"
 #include "setuav/core/line.h"
@@ -488,6 +490,123 @@ void BindAirframe(nb::module_& m) {
   m.attr("MOST_ROUND") = kMostRound;
 }
 
+void BindWing(nb::module_& m) {
+  using namespace setuav::airframe;
+  nb::class_<Airfoil>(m, "Airfoil",
+                      "An airfoil over a chord of 1: its height at `s`, which is s² of the chord "
+                      "behind the leading edge, above 0 on the upper side and below 0 on the lower "
+                      "one.")
+      .def_static(
+          "naca", [](std::string_view code) { return OrThrow(Airfoil::Naca(code)); }, "code"_a,
+          "That of a code of four or five digits.")
+      .def_static(
+          "through",
+          [](const nb::ndarray<const double, nb::shape<-1, 2>, nb::c_contig, nb::device::cpu>&
+                 points) {
+            std::vector<std::array<double, 2>> own(points.shape(0));
+            for (std::size_t i = 0; i < own.size(); ++i) own[i] = {points(i, 0), points(i, 1)};
+            return OrThrow(Airfoil::Through(own));
+          },
+          "points"_a,
+          "The smooth one through points that run from the trailing edge around the leading one.")
+      .def("shaped", &Airfoil::Shaped, nb::kw_only(), "thickness"_a = 1.0, "camber"_a = 1.0,
+           "gap"_a = 0.0,
+           "It with its thickness and camber so many times as large, and opened by a gap at the "
+           "trailing edge.")
+      .def(
+          "at",
+          [](const Airfoil& self, const Numbers& s) {
+            std::vector<double> heights(s.size());
+            for (std::size_t i = 0; i < s.size(); ++i) heights[i] = self.At(s(i)).value;
+            const std::size_t count = heights.size();
+            return Owned<NumbersView>(std::move(heights), {count});
+          },
+          "s"_a, "The heights at `s`.")
+      .def(
+          "__eq__", [](const Airfoil& self, const Airfoil& other) { return self == other; },
+          nb::is_operator());
+
+  nb::class_<WingSection>(m, "WingSection",
+                          "A section of a lifting surface: its leading edge before it is turned "
+                          "about x, then y, then z, its chord and its airfoil; and whether the "
+                          "surface passes it in a curve, or how far its corner is rounded.")
+      .def(nb::init<Vec3, Vec3, double, Airfoil, bool, double>(), "position"_a, "rotation"_a,
+           "chord"_a, "airfoil"_a, "smooth"_a = false, "rounding"_a = 0.0);
+
+  // What a builder gives, as a part of `component`.
+  const auto placed = [](auto build, std::string component, const char* kind,
+                         const Matrix& matrix) {
+    Part part = OrThrow([&] {
+      nb::gil_scoped_release release;
+      return build();
+    }());
+    part.component = std::move(component);
+    part.kind = kind;
+    part.matrix = matrix;
+    return part;
+  };
+  m.def(
+      "build_wing",
+      [placed](const std::string& id, std::string component, const Matrix& matrix,
+               std::vector<WingSection> sections, double pivot, std::optional<double> begins,
+               double tolerance) {
+        const Wing wing{std::move(sections), pivot, begins};
+        return placed([&] { return BuildWing(wing, tolerance, id); }, std::move(component),
+                      "lifting_surface", matrix);
+      },
+      "id"_a, "component"_a, "matrix"_a, "sections"_a, nb::kw_only(), "pivot"_a,
+      "begins"_a = nb::none(), "tolerance"_a,
+      "The outer surface of a lifting surface. Its `u` is the root of the share of the chord that "
+      "a place lies behind the leading edge, its `v` how far y goes along the span.");
+  m.def(
+      "carried_tip",
+      [placed](const std::string& id, std::string component, const Part& wing, const Curve& leading,
+               const Curve& trailing, const Curve& height) {
+        const Guides guides{leading, trailing, height};
+        return placed([&] { return BuildCarriedTip(wing, guides, id); }, std::move(component),
+                      "tip", wing.matrix);
+      },
+      "id"_a, "component"_a, "wing"_a, nb::kw_only(), "leading"_a, "trailing"_a, "height"_a,
+      "A tip that carries the last section of a wing on between two edges; `height` is which way "
+      "and how far one as long as the chord goes.");
+  m.def(
+      "cap",
+      [placed](const std::string& id, std::string component, const Part& wing, Vec3 leading,
+               Vec3 trailing, bool round, double tolerance) {
+        const Cap cap{leading, trailing, round};
+        return placed([&] { return BuildCap(wing, cap, tolerance, id); }, std::move(component),
+                      "tip", wing.matrix);
+      },
+      "id"_a, "component"_a, "wing"_a, nb::kw_only(), "leading"_a, "trailing"_a, "round"_a,
+      "tolerance"_a,
+      "A tip that closes the end of a wing over its edge: how far out that goes where the section "
+      "is thickest, if this is at the leading and at the trailing edge.");
+  m.def(
+      "fit",
+      [](const Numbers& at, const std::vector<Places>& ways, const std::vector<double>& within) {
+        if (ways.size() != within.size()) {
+          throw nb::value_error("There is not one tolerance to each way");
+        }
+        const Basis fine = OrThrow(Basis::Through(3, Span(at)));
+        std::vector<Curve> dense;
+        for (const Places& way : ways) {
+          dense.push_back(
+              OrThrow(Interpolate(fine, Span(at), CopyPlaces(way.data(), way.shape(0)))));
+        }
+        return OrThrow(FitTogether(
+            [&](double t, std::span<Moving> all) {
+              for (std::size_t k = 0; k < all.size(); ++k) {
+                const CurvePoint point = dense[k].At(t);
+                all[k] = {point.place, point.first};
+              }
+            },
+            within, {at(0), at(at.size() - 1)}));
+      },
+      "at"_a, "ways"_a, "within"_a,
+      "Curves of one basis, each within its tolerance of the smooth one through the places of a "
+      "way at the parameters `at`.");
+}
+
 }  // namespace
 
 NB_MODULE(_kernel, m) {
@@ -496,4 +615,5 @@ NB_MODULE(_kernel, m) {
   BindLine(m);
   BindContract(m);
   BindAirframe(m);
+  BindWing(m);
 }

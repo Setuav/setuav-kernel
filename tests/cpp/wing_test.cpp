@@ -1,0 +1,337 @@
+// Lifting surfaces and their tips, held against the sections they are drawn through.
+#include "setuav/airframe/wing.h"
+
+#include <algorithm>
+#include <catch2/catch_test_macros.hpp>
+#include <cmath>
+#include <numbers>
+
+#include "rounding.h"
+#include "setuav/core/mesh.h"
+
+using namespace setuav;
+using namespace setuav::core;
+using airframe::Airfoil;
+using airframe::Wing;
+using airframe::WingSection;
+
+namespace {
+
+constexpr double kTolerance = 0.01;
+constexpr double kTurn = std::numbers::pi / 180.0;
+
+Airfoil Naca(const char* code) {
+  const auto airfoil = Airfoil::Naca(code);
+  REQUIRE(airfoil);
+  return *airfoil;
+}
+
+// Where a section has the place `s` of its airfoil: turned about x, then y, then z.
+Vec3 PlaceOn(const WingSection& section, double pivot, double height, double s) {
+  const double about = pivot * section.chord;
+  Vec3 p{s * s * section.chord - about, 0.0, height * section.chord};
+  const Vec3 turn = kTurn * section.rotation;
+  p = {p.x, -std::sin(turn.x) * p.z, std::cos(turn.x) * p.z};
+  p = {std::cos(turn.y) * p.x + std::sin(turn.y) * p.z, p.y,
+       std::cos(turn.y) * p.z - std::sin(turn.y) * p.x};
+  p = {std::cos(turn.z) * p.x - std::sin(turn.z) * p.y,
+       std::sin(turn.z) * p.x + std::cos(turn.z) * p.y, p.z};
+  return section.position + Vec3{about, 0.0, 0.0} + p;
+}
+Vec3 PlaceOn(const Wing& wing, std::size_t section, double s) {
+  const WingSection& own = wing.sections[section];
+  return PlaceOn(own, wing.pivot, own.airfoil.At(s).value, s);
+}
+
+Part Built(const Wing& wing) {
+  auto built = airframe::BuildWing(wing, kTolerance, "wing");
+  if (!built) FAIL(built.error().message);
+  Part part = *std::move(built);
+  part.component = "wing";
+  part.kind = "lifting_surface";
+  part.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  return part;
+}
+
+Vec3 At(const Part& part, double u, double v) {
+  for (const Patch& patch : part.patches) {
+    const Surface& surface = patch.surface;
+    if (surface.u().first() < 0.0 && v <= surface.v().last()) return surface.At(u, v).place;
+  }
+  FAIL("Beside the wing");
+  return {};
+}
+
+void CheckContract(std::vector<Part> parts) {
+  for (std::size_t i = 1; i < parts.size(); ++i) {
+    parts[i].component = parts[i].id;
+    parts[i].kind = "tip";
+    parts[i].matrix = parts[0].matrix;
+  }
+  Document document{"test", kTolerance, std::move(parts), {}, {}};
+  const auto error = Check(document);
+  if (error) FAIL(error->message);
+}
+
+// The normals point out of a closed shape around `middle`.
+void CheckOutward(const Part& part, double at) {
+  for (const Patch& patch : part.patches) {
+    const Surface& surface = patch.surface;
+    const Basis &u = surface.u(), &v = surface.v();
+    const double along = v.first() + at * (v.last() - v.first());
+    const auto of = [&](double share) { return u.first() + share * (u.last() - u.first()); };
+    const Vec3 middle =
+        0.25 * (surface.At(of(0.1), along).place + surface.At(of(0.35), along).place +
+                surface.At(of(0.65), along).place + surface.At(of(0.9), along).place);
+    for (double share : {0.1, 0.9}) {
+      const Vec3 out = surface.At(of(share), along).place - middle;
+      if (patch.id.find("skin") != std::string::npos) {
+        CHECK(Dot(surface.Normal(of(share), along), out) > 0.0);
+      } else {
+        CHECK(surface.Normal(of(share), along).x > 0.0);
+      }
+    }
+  }
+}
+
+Wing Tapered(double side = 1.0) {
+  return {{{{0, 0, 0}, {0, 2, 0}, 300, Naca("2412")},
+           {{60, side * 700, 30}, {side * 5, -1, 0}, 150, Naca("0009")}},
+          0.25,
+          std::nullopt};
+}
+
+}  // namespace
+
+TEST_CASE("A NACA airfoil has its thickness square to its mean line") {
+  const double thickness = 0.12, camber = 0.04, place = 0.4;
+  const Airfoil airfoil = Naca("4412");
+  // The foremost point of the outline, which the chord begins at, and how long it is.
+  const auto outline = [&](double x, double side) {
+    const double part = x < place ? place : 1.0 - place;
+    const double mean = camber - camber * std::pow((x - place) / part, 2);
+    const double slope = -2.0 * camber * (x - place) / (part * part);
+    const double half = 5.0 * thickness *
+                        (0.2969 * std::sqrt(x) - 0.1260 * x - 0.3516 * x * x + 0.2843 * x * x * x -
+                         0.1015 * x * x * x * x);
+    const double out = side * half / std::hypot(1.0, slope);
+    return Vec3{x - out * slope, mean + out, 0.0};
+  };
+  double nose = 0.0;
+  for (int i = 0; i <= 100000; ++i) nose = std::min(nose, outline(1e-8 * i, 1.0).x);
+  const double length = std::min(outline(1.0, 1.0).x, outline(1.0, -1.0).x) - nose;
+  for (double side : {-1.0, 1.0}) {
+    for (double x : {0.001, 0.05, 0.3, 0.5, 0.7, 0.99}) {
+      const Vec3 at = outline(x, side);
+      const double s = side * std::sqrt((at.x - nose) / length);
+      // The steps to the foremost point are 1e-8 of the chord.
+      CHECK(std::abs(airfoil.At(s).value - at.y / length) <= 1e-8);
+      const double step = 1e-5;  // Its square is what the difference leaves out.
+      const double way = (airfoil.At(s + step).value - airfoil.At(s - step).value) / (2.0 * step);
+      CHECK(std::abs(airfoil.At(s).along - way) <= 1e-7);
+    }
+  }
+  // Report 460 gives the radius of the nose as 1.1019 t², in four digits after the point.
+  const double way = Naca("0012").At(0.0).along;
+  CHECK(std::abs(0.5 * way * way - 1.1019 * thickness * thickness) <= 0.5e-4 * thickness);
+}
+
+TEST_CASE("A NACA code that is none is refused") {
+  for (const char* code : {"241", "24a2", "2012", "23312", "20112", "26012", "21112"}) {
+    CHECK_FALSE(Airfoil::Naca(code));
+  }
+  CHECK(Airfoil::Naca("23112"));
+}
+
+TEST_CASE("An airfoil runs through its points, from whichever side they start") {
+  std::vector<std::array<double, 2>> points;
+  const Airfoil naca = Naca("2412");
+  for (int i = 20; i >= -20; --i) {
+    const double s = i / 20.0;
+    points.push_back({2.0 * s * s + 1.0, 2.0 * naca.At(s).value});
+  }
+  const auto one = Airfoil::Through(points);
+  std::reverse(points.begin(), points.end());
+  const auto other = Airfoil::Through(points);
+  REQUIRE((one && other));
+  CHECK(*one == *other);
+  double off = 0.0;
+  for (int i = -200; i <= 200; ++i) {
+    off = std::max(off, std::abs(one->At(i / 200.0).value - naca.At(i / 200.0).value));
+  }
+  CHECK(off <= 1e-4);  // What 41 points tell of it.
+
+  // The line that closes its trailing edge is none of its sides.
+  points.insert(points.begin(), {3.0, 0.0});
+  points.push_back({3.0, 0.0});
+  const auto closed = Airfoil::Through(points);
+  REQUIRE(closed);
+  CHECK(std::abs(closed->At(0.9).value - one->At(0.9).value) <= Rounding(100));
+  CHECK_FALSE(Airfoil::Through(std::vector<std::array<double, 2>>(5, {0.0, 0.0})));
+}
+
+TEST_CASE("An airfoil is made thicker, more cambered and blunter") {
+  const Airfoil plain = Naca("2412"), shaped = plain.Shaped(1.5, 0.5, 0.004);
+  for (double s : {0.0, 0.3, 0.8, 1.0}) {
+    const double up = plain.At(s).value, down = plain.At(-s).value;
+    const double up_now = shaped.At(s).value, down_now = shaped.At(-s).value;
+    CHECK(std::abs(up_now - down_now - 1.5 * (up - down) - 0.004 * s * s) <= Rounding(20));
+    CHECK(std::abs(up_now + down_now - 0.5 * (up + down)) <= Rounding(20));
+  }
+}
+
+TEST_CASE("Between two sections a wing is straight") {
+  for (double side : {1.0, -1.0}) {
+    const Wing wing = Tapered(side);
+    const Part part = Built(wing);
+    CHECK(part.patches.size() == 2);
+    double off = 0.0;
+    for (int i = -40; i <= 40; ++i) {
+      const double u = i / 40.0;
+      const Vec3 a = PlaceOn(wing, 0, side * u), b = PlaceOn(wing, 1, side * u);
+      for (double way : {0.0, 0.37, 1.0}) {
+        off = std::max(off, Length(At(part, u, 700.0 * way) - (a + way * (b - a))));
+      }
+    }
+    CHECK(off <= kTolerance);
+    CheckOutward(part, 0.5);
+    CheckContract({part});
+    CHECK(part.skeleton.stations.size() == 2);
+  }
+}
+
+TEST_CASE("A corner is rounded over its reach, and a smooth section passed in a curve") {
+  Wing wing = Tapered();
+  wing.sections.insert(wing.sections.begin() + 1,
+                       WingSection{{10, 300, 0}, {0, 1, 0}, 260, Naca("2412"), false, 20.0});
+  const Part rounded = Built(wing);
+  CHECK(rounded.patches.size() == 6);
+  for (const SharedEdge& edge : rounded.edges) {
+    CHECK(edge.sharp == (edge.between[0].ends_with("u1")));
+  }
+  // It leaves the straight way in its direction and passes the corner by a quarter of the leap.
+  for (double u : {-0.7, 0.0, 0.4}) {
+    const Vec3 a = PlaceOn(wing, 0, u), b = PlaceOn(wing, 1, u), c = PlaceOn(wing, 2, u);
+    const Vec3 before = 1.0 / 300.0 * (b - a), after = 1.0 / 400.0 * (c - b);
+    CHECK(Length(At(rounded, u, 280.0) - (b - 20.0 * before)) <= kTolerance);
+    CHECK(Length(At(rounded, u, 300.0) - (b + 5.0 * (after - before))) <= kTolerance);
+  }
+  CheckContract({rounded});
+
+  wing.sections[1].rounding = 0.0;
+  const Part sharp = Built(wing);
+  CHECK(sharp.patches.size() == 4);
+  CHECK(std::count_if(sharp.edges.begin(), sharp.edges.end(),
+                      [](const SharedEdge& edge) { return edge.sharp; }) == 6);
+
+  wing.sections[1].smooth = true;
+  for (const char* code : {"2412", "0009"}) {
+    wing.sections[2].airfoil = Naca(code);
+    const Part smooth = Built(wing);
+    // Where the airfoil starts to change it has an edge.
+    CHECK(smooth.patches.size() == (code[0] == '2' ? 2 : 4));
+    CHECK(Length(At(smooth, 0.5, 300.0) - PlaceOn(wing, 1, 0.5)) <= kTolerance);
+    CheckContract({smooth});
+  }
+}
+
+TEST_CASE("A wing begins further out as it is there") {
+  Wing wing = Tapered();
+  const Part whole = Built(wing);
+  wing.begins = 120.0;
+  const Part rest = Built(wing);
+  CHECK(rest.patches[0].surface.v().first() == 120.0);
+  CHECK(rest.skeleton.stations.size() == 1);
+  for (double u : {-1.0, -0.2, 0.6}) {
+    CHECK(Length(At(rest, u, 120.0) - At(whole, u, 120.0)) <= Rounding(100) * 700.0);
+  }
+}
+
+TEST_CASE("A wing whose edges cross is refused") {
+  Wing wing = Tapered();
+  wing.sections.insert(wing.sections.begin() + 1,
+                       WingSection{{0, 300, 0}, {}, 0.0, Naca("2412"), false, 0.0});
+  CHECK_FALSE(airframe::BuildWing(wing, kTolerance, "wing"));
+  wing.sections[1].chord = 200.0;
+  wing.sections[1].position.y = 900.0;
+  CHECK_FALSE(airframe::BuildWing(wing, kTolerance, "wing"));
+}
+
+TEST_CASE("A tip is carried on from the edge of its wing") {
+  const Wing wing = Tapered();
+  const Part part = Built(wing);
+  const auto axis = [&](double x, double z) {
+    const WingSection& last = wing.sections.back();
+    const double h = z / last.chord, s = std::sqrt(x / last.chord);
+    return PlaceOn(last, wing.pivot, h, s);
+  };
+  const Vec3 nose = axis(0, 0), chord = axis(150, 0) - nose, up = axis(0, 150) - nose;
+  const Basis cubic = *Basis::Make(3, {0, 0, 0, 0, 1, 1, 1, 1});
+  const Vec3 out{0, 60, 0}, back{90, 0, 0};
+  const auto line = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+    return *Curve::Make(cubic, {a, b, c, d});
+  };
+  const airframe::Guides guides{
+      line(nose, nose + 0.5 * out, nose + out + 0.4 * back, nose + out + back),
+      line(nose + chord, nose + chord + 0.5 * out, nose + chord + out, nose + chord + out),
+      line(up, up, 0.8 * up, 0.4 * up)};
+  const auto tip = airframe::BuildCarriedTip(part, guides, "tip");
+  REQUIRE(tip);
+  const Surface &skin = part.patches[0].surface, &on = tip->patches[0].surface;
+  CHECK(on.u() == skin.u());
+  for (int i = 0; i < on.u().size(); ++i) {
+    CHECK(on.points()[on.Index(i, 0)] == skin.points()[skin.Index(i, skin.v().size() - 1)]);
+  }
+  CheckOutward(*tip, 0.5);
+  CheckContract({part, *tip});
+  // Its section in the middle is that of the wing between the guides.
+  const Vec3 at = guides.leading.At(0.5).place, to = guides.trailing.At(0.5).place;
+  const double s = 0.6, height = wing.sections.back().airfoil.At(s).value;
+  const Vec3 want = at + (s * s) * (to - at) + height * guides.height.At(0.5).place;
+  CHECK(Length(on.At(s, 0.5).place - want) <= kTolerance);
+
+  airframe::Guides beside = guides;
+  beside.leading = line(nose + 0.001 * out, nose, nose, nose);
+  CHECK_FALSE(airframe::BuildCarriedTip(part, beside, "tip"));
+}
+
+TEST_CASE("A cap closes the end of a wing over its edge") {
+  for (double side : {1.0, -1.0}) {
+    Wing wing = Tapered(side);
+    wing.sections.back().rotation = {};
+    const Part part = Built(wing);
+    const WingSection& last = wing.sections.back();
+    const Vec3 to_nose{4, side * 20, 0}, to_tail{-6, side * 20, 0};
+    double most = 0.0;
+    for (int i = 0; i <= 10000; ++i) most = std::max(most, last.airfoil.At(i / 10000.0).value);
+    for (bool round : {true, false}) {
+      const auto cap = airframe::BuildCap(part, {to_nose, to_tail, round}, kTolerance, "cap");
+      if (!cap) FAIL(cap.error().message);
+      CHECK(cap->patches.size() == (round ? 2 : 4));
+      double off = 0.0;
+      for (int i = 0; i <= 20; ++i) {
+        const double s = i / 20.0, high = last.airfoil.At(s).value * last.chord;
+        const Vec3 middle = last.position + Vec3{s * s * last.chord, 0.0, 0.0};
+        const Vec3 way = high / (most * last.chord) * (to_nose + (s * s) * (to_tail - to_nose));
+        for (double v : {0.0, 0.2, 0.5, 0.8, 1.0}) {
+          const double turn = std::numbers::pi * v;
+          const double outward = round ? std::sin(turn) : 1.0 - std::abs(2.0 * v - 1.0);
+          const double up = side * (round ? std::cos(turn) : 1.0 - 2.0 * v);
+          const Vec3 want = middle + outward * way + Vec3{0.0, 0.0, up * high};
+          const Patch& patch = cap->patches[round || v <= 0.5 ? 0 : 2];
+          off = std::max(off, Length(patch.surface.At(s, round ? v : 2.0 * v).place - want));
+        }
+      }
+      CHECK(off <= 2.0 * kTolerance);  // It starts at the wing, which may be as far off.
+      CheckOutward(*cap, 0.3);
+      CheckContract({part, *cap});
+    }
+  }
+}
+
+TEST_CASE("The patches of a wing and its tips are cut into rows") {
+  const Part part = Built(Tapered());
+  const auto rows = RowsWithin(part, 0.05);
+  REQUIRE(rows);
+  CHECK(rows->stations.size() == 2);
+}

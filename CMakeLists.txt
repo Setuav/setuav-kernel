@@ -32,11 +32,15 @@ target_include_directories(setuav-kernel-core PUBLIC include)
 target_compile_features(setuav-kernel-core PUBLIC cxx_std_20)
 
 add_library(setuav-kernel-airframe STATIC
+  src/airframe/airfoil.cpp
   src/airframe/body.cpp
+  src/airframe/carried.cpp
   src/airframe/ending.cpp
   src/airframe/lines_body.cpp
   src/airframe/outline.cpp
-  src/airframe/skin.cpp)
+  src/airframe/skin.cpp
+  src/airframe/tip.cpp
+  src/airframe/wing.cpp)
 add_library(setuav-kernel::airframe ALIAS setuav-kernel-airframe)
 target_link_libraries(setuav-kernel-airframe PUBLIC setuav-kernel::core)
 

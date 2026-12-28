@@ -20,7 +20,8 @@ target_link_libraries(core_tests PRIVATE setuav-kernel::core Catch2::Catch2WithM
 
 add_executable(airframe_tests
   body_test.cpp
-  lines_body_test.cpp)
+  lines_body_test.cpp
+  wing_test.cpp)
 target_include_directories(airframe_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(airframe_tests PRIVATE setuav-kernel::airframe Catch2::Catch2WithMain)
 
