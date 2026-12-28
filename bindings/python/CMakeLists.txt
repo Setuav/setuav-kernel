@@ -2,7 +2,8 @@ find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module ${SK
 find_package(nanobind CONFIG REQUIRED)
 
 nanobind_add_module(_kernel STABLE_ABI NB_STATIC module.cpp)
-target_link_libraries(_kernel PRIVATE setuav::core)
+target_link_libraries(_kernel PRIVATE setuav-kernel::airframe)
+target_compile_definitions(_kernel PRIVATE KERNEL_VERSION="${PROJECT_VERSION}")
 nanobind_add_stub(_kernel_stub
   MODULE _kernel
   OUTPUT _kernel.pyi

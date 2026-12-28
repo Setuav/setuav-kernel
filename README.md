@@ -11,7 +11,7 @@
 
 ## Architecture
 
-Layer 0 and its Python binding are here; the builders of Layer 1 follow.
+Layer 0, bodies through sections (fuselages, pods and booms), the Python binding and the adapter to OpenCASCADE are here; the other builders of Layer 1 follow.
 
 ### Layer 0 — Core (`setuav::core`)
 General-purpose, zero-dependency C++20 NURBS library with no aerospace domain types:
@@ -31,7 +31,7 @@ Parametric UAV outer-surface builders depending only on `setuav::core`:
 - Booms, pods, rolling-ball joint specs, and full airframe assembly into a single OML package.
 
 ### Bindings & Adapters
-- **C++ (`CMake`):** Targets `setuav::core` and `setuav::airframe`.
+- **C++ (`CMake`):** Targets `setuav-kernel::core`, `setuav-kernel::airframe` and, with `SETUAV_KERNEL_OCCT`, `setuav-kernel::occt`.
 - **Python (`bindings/python`):** `nanobind` + `scikit-build-core` extension for Setuav Studio and scripting.
 - **CAD Adapters (`bindings/adapters/occt`):** Optional thin adapter mapping canonical NURBS patches directly to OpenCASCADE `Geom_BSplineSurface` without making the kernel depend on OCCT.
 

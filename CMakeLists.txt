@@ -3,6 +3,7 @@ project(setuav-kernel VERSION 0.1.0 LANGUAGES CXX)
 
 option(SETUAV_KERNEL_TESTS "Build the C++ tests" OFF)
 option(SETUAV_KERNEL_PYTHON "Build the Python module" OFF)
+option(SETUAV_KERNEL_OCCT "Build the adapter to OpenCASCADE" OFF)
 option(SETUAV_KERNEL_SANITIZE "Look for errors in memory and undefined behavior at run time" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -17,7 +18,7 @@ if(SETUAV_KERNEL_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-add_library(setuav_core STATIC
+add_library(setuav-kernel-core STATIC
   src/core/basis.cpp
   src/core/contract.cpp
   src/core/curve.cpp
@@ -26,14 +27,29 @@ add_library(setuav_core STATIC
   src/core/line.cpp
   src/core/mesh.cpp
   src/core/surface.cpp)
-add_library(setuav::core ALIAS setuav_core)
-target_include_directories(setuav_core PUBLIC include)
-target_compile_features(setuav_core PUBLIC cxx_std_20)
-if(MSVC)
-  target_compile_options(setuav_core PRIVATE /W4)
-else()
-  # It throws nothing: what fails says so in its result.
-  target_compile_options(setuav_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -fno-exceptions)
+add_library(setuav-kernel::core ALIAS setuav-kernel-core)
+target_include_directories(setuav-kernel-core PUBLIC include)
+target_compile_features(setuav-kernel-core PUBLIC cxx_std_20)
+
+add_library(setuav-kernel-airframe STATIC
+  src/airframe/body.cpp
+  src/airframe/ending.cpp
+  src/airframe/outline.cpp
+  src/airframe/skin.cpp)
+add_library(setuav-kernel::airframe ALIAS setuav-kernel-airframe)
+target_link_libraries(setuav-kernel-airframe PUBLIC setuav-kernel::core)
+
+foreach(library setuav-kernel-core setuav-kernel-airframe)
+  if(MSVC)
+    target_compile_options(${library} PRIVATE /W4)
+  else()
+    # It throws nothing: what fails says so in its result.
+    target_compile_options(${library} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -fno-exceptions)
+  endif()
+endforeach()
+
+if(SETUAV_KERNEL_OCCT)
+  add_subdirectory(bindings/adapters/occt)
 endif()
 
 if(SETUAV_KERNEL_TESTS)

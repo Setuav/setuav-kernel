@@ -92,6 +92,15 @@ Why 0.01 mm: it is a tenth of what composite moulds and blades are made to, abou
 | Super-ellipse with exponent 4, 90 × 80 mm | 33 | 49 | 81 |
 | Super-ellipse with exponent 4, 300 × 250 mm | 33 | 65 | 97 |
 
+OpenCASCADE works on 0.01 mm as fast as on 0.02 mm. Two bodies on one core, a cut being a half taken off by a plane:
+
+| Body | Tolerance | Points | Solid | Cut |
+|---|---|---|---|---|
+| Super-ellipses, 540 mm long, with a dome | 0.01 mm | 759 | 40 ms | 0.45 s |
+| | 0.02 mm | 649 | 10 ms | 0.42 s |
+| Rounded rectangles, 800 mm long, with a dome and a rounded end | 0.01 mm | 1320 | 50 ms | 0.14 s |
+| | 0.02 mm | 968 | 27 ms | 0.11 s |
+
 ## 8. Skeleton
 
 What a program needs beside the surface to work on a part. `stations` name a patch and the `v` they stand at.
@@ -104,14 +113,26 @@ What a program needs beside the surface to work on a part. `stations` name a pat
 | Lifting surface | `leading_edge`, `chord`, `twist` | `leading_edge`, `trailing_edge` |
 | Tip, winglet, root | | `leading_edge`, `trailing_edge` |
 
+A `profile` is a `shape` and its sizes, in the plane of the section around its middle:
+
+| `shape` | Sizes |
+|---|---|
+| `point` | |
+| `circle` | `diameter` |
+| `ellipse` | `width`, `height` |
+| `super_ellipse` | `width`, `height`, `top_n`, `bottom_n` |
+| `rectangle` | `width`, `height`, `corner_radius` |
+| `trapezoid` | `top_width`, `bottom_width`, `height`, `corner_radius` |
+| `triangle`, and `triangle_down` with its tip below | `base_width`, `height`, `corner_radius` |
+| `polygon` | `y0`, `z0`, `radius0` and on, for each corner |
+
 A lifting surface also holds its `controls`: the `component` of each, the `span` it takes and the two points of its `hinge`. The surface comes whole; a reader that needs a control on its own cuts it there.
 
 ## 9. How each shape comes out
 
 | Shape | Patches |
 |---|---|
-| Sections (fuselage, pod) | One along each segment, split at sharp corners. Round ends are patches of their own. |
-| Boom | One |
+| Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Domes and rounded ends are patches of their own. |
 | Three lines | One, split along sharp corners |
 | Blended wing | One from wing to wing |
 | Lifting surface | One, split only at sharp corners along the span |
@@ -125,7 +146,6 @@ Meshes, deflected controls, holes and covers, equipment, masses, materials, and 
 
 ## 11. To be settled by measuring
 
-- Whether 0.01 mm of `tolerance` leaves few enough points for OpenCASCADE to work fast.
 - Whether 0.02 mm of `lands_on` is sewn reliably by OpenCASCADE.
 - How closely the normals on both sides of an edge that is not sharp have to agree.
 - Whether three lines keep to 0.01 mm where a corner goes from sharp to round.

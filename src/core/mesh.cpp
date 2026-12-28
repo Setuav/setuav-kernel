@@ -7,6 +7,8 @@
 #include <limits>
 #include <numeric>
 
+#include "blossom.h"
+
 namespace setuav::core {
 namespace {
 
@@ -106,18 +108,13 @@ std::vector<Span> SpansOf(const Basis& basis) {
     Span span{at - p, {}};
     for (int k = 0; k <= p; ++k) {
       // The coefficient number k is the blossom at p - k times the first knot and k times the
-      // last one (Ramshaw, Blossoms are Polar Forms, Computer Aided Geometric Design 6, 1989).
+      // last one.
+      std::array<double, kMostDegree> ends;
+      for (int i = 0; i < p; ++i) ends[i] = knots[i < p - k ? at : at + 1];
       for (int i = 0; i <= p; ++i) {
         std::array<double, kMostDegree + 1> one{};
         one[i] = 1.0;
-        for (int turn = 1; turn <= p; ++turn) {
-          const double t = knots[turn <= p - k ? at : at + 1];
-          for (int n = p; n >= turn; --n) {
-            const double low = knots[at - p + n], high = knots[at + 1 + n - turn];
-            one[n] = ((high - t) * one[n - 1] + (t - low) * one[n]) / (high - low);
-          }
-        }
-        span.shares[k][i] = one[p];
+        span.shares[k][i] = Blossom(basis, at, one, ends);
       }
     }
     spans.push_back(span);

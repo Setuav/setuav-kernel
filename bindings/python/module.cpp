@@ -3,6 +3,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/array.h>
+#include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
@@ -11,6 +12,7 @@
 
 #include <memory>
 
+#include "setuav/airframe/body.h"
 #include "setuav/core/contract.h"
 #include "setuav/core/fit.h"
 #include "setuav/core/line.h"
@@ -24,6 +26,12 @@ template <>
 struct nb::detail::type_caster<Vec3> {
   NB_TYPE_CASTER(Vec3, const_name("tuple[float, float, float]"))
 
+  bool from_python(handle from, uint8_t flags, cleanup_list* cleanup) noexcept {
+    make_caster<std::array<double, 3>> numbers;
+    if (!numbers.from_python(from, flags, cleanup)) return false;
+    value = {numbers.value[0], numbers.value[1], numbers.value[2]};
+    return true;
+  }
   static handle from_cpp(Vec3 p, rv_policy, cleanup_list*) noexcept {
     return nb::make_tuple(p.x, p.y, p.z).release();
   }
@@ -300,7 +308,13 @@ void BindContract(nb::module_& m) {
       .value("POINT", End::kPoint)
       .value("JOINED", End::kJoined)
       .value("OPEN", End::kOpen);
-  nb::class_<Profile>(m, "Profile")
+  nb::class_<Profile>(m, "Profile", "The outline of a section: a shape and its sizes.")
+      .def(
+          "__init__",
+          [](Profile* self, std::string shape, const std::map<std::string, double>& sizes) {
+            new (self) Profile{std::move(shape), {sizes.begin(), sizes.end()}};
+          },
+          "shape"_a, "sizes"_a)
       .def_ro("shape", &Profile::shape)
       .def_ro("sizes", &Profile::sizes);
   nb::class_<Station>(m, "Station")
@@ -330,25 +344,43 @@ void BindContract(nb::module_& m) {
       .def_ro("ends", &Part::ends)
       .def_ro("skeleton", &Part::skeleton);
   nb::class_<MirroredPart>(m, "MirroredPart")
+      .def(nb::init<std::string, std::string, std::string, Matrix>(), "id"_a, "component"_a,
+           "mirror_of"_a, "matrix"_a)
       .def_ro("id", &MirroredPart::id)
       .def_ro("component", &MirroredPart::component)
       .def_ro("mirror_of", &MirroredPart::mirror_of)
       .def_ro("matrix", &MirroredPart::matrix);
 
-  nb::class_<SharesEdge>(m, "SharesEdge").def_ro("a", &SharesEdge::a).def_ro("b", &SharesEdge::b);
+  nb::class_<SharesEdge>(m, "SharesEdge")
+      .def(nb::init<std::string, std::string>(), "a"_a, "b"_a)
+      .def_ro("a", &SharesEdge::a)
+      .def_ro("b", &SharesEdge::b);
   nb::class_<Trace>(m, "Trace").def_ro("patch", &Trace::patch).def_ro("curve", &Trace::curve);
   nb::class_<LandsOn>(m, "LandsOn")
       .def_ro("part", &LandsOn::part)
       .def_ro("host", &LandsOn::host)
       .def_ro("trace", &LandsOn::trace)
       .def_ro("within", &LandsOn::within);
-  nb::class_<Enters>(m, "Enters").def_ro("part", &Enters::part).def_ro("host", &Enters::host);
+  nb::class_<Enters>(m, "Enters")
+      .def(nb::init<std::string, std::string>(), "part"_a, "host"_a)
+      .def_ro("part", &Enters::part)
+      .def_ro("host", &Enters::host);
   nb::class_<Rounded>(m, "Rounded")
+      .def(nb::init<std::string, std::string, double>(), "part"_a, "host"_a, "radius"_a)
       .def_ro("part", &Rounded::part)
       .def_ro("host", &Rounded::host)
       .def_ro("radius", &Rounded::radius);
 
   nb::class_<Document>(m, "Document", "The outer surface of an airframe: docs/oml-contract.md.")
+      .def(
+          "__init__",
+          [](Document* self, double tolerance, std::vector<Part> parts,
+             std::vector<MirroredPart> mirrored, std::vector<Joint> joints) {
+            new (self) Document{KERNEL_VERSION, tolerance, std::move(parts), std::move(mirrored),
+                                std::move(joints)};
+          },
+          "tolerance"_a, "parts"_a, "mirrored"_a = std::vector<MirroredPart>(),
+          "joints"_a = std::vector<Joint>())
       .def_ro("kernel", &Document::kernel)
       .def_ro("tolerance", &Document::tolerance)
       .def_ro("parts", &Document::parts)
@@ -374,6 +406,35 @@ void BindContract(nb::module_& m) {
       "document"_a, "The file of a document.");
 }
 
+void BindAirframe(nb::module_& m) {
+  using namespace setuav::airframe;
+  nb::class_<BodySection>(m, "BodySection",
+                          "A section: where it stands, how it is turned about x, "
+                          "then y, then z, and its outline.")
+      .def(nb::init<Vec3, Vec3, Profile>(), "position"_a, "rotation"_a, "profile"_a);
+  nb::class_<BodyEnd>(m, "BodyEnd",
+                      "How full a dome closes an end onto its point, or the radius that rounds a "
+                      "flat one.")
+      .def(nb::init<std::optional<double>, double>(), "dome"_a = nb::none(), "rounding"_a = 0.0);
+  m.def(
+      "build_body",
+      [](const std::string& id, std::string component, std::string kind, const Matrix& matrix,
+         std::vector<BodySection> sections, bool straight, BodyEnd front, BodyEnd rear,
+         double tolerance) {
+        const Body body{std::move(sections), straight, front, rear};
+        Part part = OrThrow([&] {
+          nb::gil_scoped_release release;
+          return BuildBody(body, tolerance, id);
+        }());
+        part.component = std::move(component);
+        part.kind = std::move(kind);
+        part.matrix = matrix;
+        return part;
+      },
+      "id"_a, "component"_a, "kind"_a, "matrix"_a, "sections"_a, nb::kw_only(), "straight"_a,
+      "front"_a, "rear"_a, "tolerance"_a, "The outer surface of a body through sections.");
+}
+
 }  // namespace
 
 NB_MODULE(_kernel, m) {
@@ -381,4 +442,5 @@ NB_MODULE(_kernel, m) {
   BindWork(m);
   BindLine(m);
   BindContract(m);
+  BindAirframe(m);
 }
