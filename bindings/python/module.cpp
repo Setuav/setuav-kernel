@@ -312,6 +312,15 @@ void BindLine(nb::module_& m) {
           },
           "point"_a, "The arm of a point towards the one after it.")
       .def("at", nb::overload_cast<double>(&Line::At, nb::const_), "x"_a)
+      .def(
+          "at",
+          [](const Line& self, const Numbers& x) {
+            std::vector<double> values(x.size());
+            for (std::size_t i = 0; i < x.size(); ++i) values[i] = self.At(x(i));
+            const std::size_t count = values.size();
+            return Owned<NumbersView>(std::move(values), {count});
+          },
+          "x"_a)
       .def("as_curve", &Line::AsCurve, "The line as one curve: x is the length, y the value.");
 }
 

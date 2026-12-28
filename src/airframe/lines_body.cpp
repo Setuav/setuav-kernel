@@ -306,7 +306,9 @@ class Builder {
 
 }  // namespace
 
-double ExponentOf(double roundness) { return -std::numbers::ln2 / std::log(CornerOf(roundness)); }
+double ExponentOf(double roundness) {
+  return std::numbers::ln2 / std::abs(std::log(CornerOf(roundness)));
+}
 
 Result<Line> RoundnessLine(std::vector<LinePoint> points) {
   for (LinePoint& point : points) point.value = std::clamp(point.value, 0.0, kMostRound);

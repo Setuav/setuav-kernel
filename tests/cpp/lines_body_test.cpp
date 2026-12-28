@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <limits>
 
+#include "rounding.h"
 #include "setuav/core/mesh.h"
 
 using namespace setuav;
@@ -87,6 +89,14 @@ LinesBody Pod(double top, double bottom, bool round) {
 }
 
 }  // namespace
+
+TEST_CASE("Roundness goes from a box over an ellipse to a diamond") {
+  CHECK(airframe::ExponentOf(0.0) == std::numeric_limits<double>::infinity());
+  CHECK(airframe::ExponentOf(0.0) > airframe::ExponentOf(1.0));
+  // Three steps lead to the corner and three on from there. The logarithm between them, 0.35,
+  // has less than three times the share of what the first ones round.
+  CHECK(std::abs(airframe::ExponentOf(100.0) - 2.0) <= 2.0 * Rounding(12));
+}
 
 TEST_CASE("A body follows its lines as closely as asked") {
   for (bool round : {false, true}) {
