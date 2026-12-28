@@ -71,7 +71,7 @@ The edges of a patch are named `<patch>:u0`, `u1`, `v0` and `v1`; `<part>:v0` is
 | `kind` | Meaning | Examples |
 |---|---|---|
 | `shares_edge` | Two parts have the same edge. Nothing has to be cut. | winglet and wing, root and wing, blended body and wing, both halves of a wing |
-| `lands_on` | An edge of `part` lies on the surface of `host`, which is open inside of it. | a root tangent to its body |
+| `lands_on` | An edge of `part` lies on the surface of `host`, which is open inside of it. | a root tangent to its body, a blended body with a round tail and its wing |
 | `enters` | `part` runs into `host`. The reader joins them. | a straight root in a fuselage, a fin on a wing, a tail on a boom |
 | `rounded` | As `enters`, and the seam is rounded with a ball of `radius`. | a pod on a wing |
 
@@ -134,7 +134,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 |---|---|
 | Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Domes and rounded ends are patches of their own. |
 | Three lines | One, split along sharp corners, and across where a line has a corner or runs square to the length |
-| Blended wing | One from wing to wing |
+| Blended wing | One above and one below from wing to wing, split along corners of its top and its bottom line, and across where an edge has a corner or runs square to the span. One more on the flat of a cut nose, which runs into a point at the wing. |
 | Lifting surface | One, split where a corner is, where its rounding starts and ends, and where an airfoil starts to change into another |
 | Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip |
 | Round and sharp tip | One over a round edge, two that meet at a sharp one |
@@ -143,7 +143,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 
 On a lifting surface and what carries its section on, a place is found without searching: `u` is the root of the share of the chord that it lies behind the leading edge, above 0 on the upper side of one towards +Y and on the lower side of one towards -Y, and `v` of a lifting surface is how far y goes along the span. By the root a round nose is smooth.
 
-A round or a sharp tip closes its wing from side to side, so its `u` runs along the chord as there and its `v` over the edge: `v0` is the half of the wing's edge where `u` is above 0, `v1` the other half turned around. These are the same curves in other pieces, equal within what `double` rounds.
+A round or a sharp tip closes its wing from side to side, so its `u` runs along the chord as there and its `v` over the edge: `v0` is the half of the wing's edge where `u` is above 0, `v1` the other half turned around. These are the same curves in other pieces, equal within what `double` rounds. A blended body takes the edge of its wing in pieces too, one above and one below. With a round tail its `u` is another there, and it `lands_on` the wing.
 
 ## 10. Not part of it
 

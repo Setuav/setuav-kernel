@@ -19,6 +19,7 @@ target_include_directories(core_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(core_tests PRIVATE setuav-kernel::core Catch2::Catch2WithMain)
 
 add_executable(airframe_tests
+  blended_body_test.cpp
   body_test.cpp
   lines_body_test.cpp
   wing_test.cpp)

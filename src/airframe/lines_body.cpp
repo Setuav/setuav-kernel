@@ -6,11 +6,11 @@
 #include <functional>
 #include <limits>
 #include <numbers>
-#include <set>
 #include <utility>
 #include <vector>
 
 #include "../core/rounding.h"
+#include "course.h"
 #include "outline.h"
 #include "setuav/core/fit.h"
 
@@ -79,32 +79,6 @@ struct Cross {
   Moved half_width, half_height, middle, top_roundness, bottom_roundness;
 };
 
-// Between two stations of a body: its length runs evenly at an end, or stands still there where one
-// of the lines is square.
-struct Span {
-  double start, end;  // Of the length.
-  bool square_start, square_end;
-  double from, to;  // Of `v`.
-
-  Pace At(double v) const {
-    const double length = end - start, all = to - from, t = (v - from) / all;
-    if (v == from) return {start, square_start ? 0.0 : 1.0, Bend(0.0)};
-    if (v == to) return {end, square_end ? 0.0 : 1.0, Bend(1.0)};
-    const double first = square_start ? 0.0 : all, last = square_end ? 0.0 : all;
-    const double cube = first + last - 2.0 * length, square = 3.0 * length - 2.0 * first - last;
-    return {start + t * (first + t * (square + t * cube)),
-            (first + t * (2.0 * square + 3.0 * t * cube)) / all, Bend(t)};
-  }
-
- private:
-  double Bend(double t) const {
-    const double length = end - start, all = to - from;
-    const double first = square_start ? 0.0 : all, last = square_end ? 0.0 : all;
-    const double cube = first + last - 2.0 * length, square = 3.0 * length - 2.0 * first - last;
-    return (2.0 * square + 6.0 * t * cube) / (all * all);
-  }
-};
-
 class Builder {
  public:
   Builder(const LinesBody& body, double tolerance, const std::string& id)
@@ -116,25 +90,26 @@ class Builder {
 
   Result<Part> Build() {
     if (auto error = Divide()) return *error;
+    const std::vector<Band>& bands = course_.bands();
     auto patches = FitPatches(
-        strips_, bands_, [this](std::size_t band, double v) { return At(band, v); }, tolerance_);
+        strips_, bands, [this](std::size_t band, double v) { return At(band, v); }, tolerance_);
     if (closed_) return *closed_;
     if (!patches) return patches.error();
     for (std::size_t i = 0; i < patches->size(); ++i) {
       part_.patches.push_back(
           {PatchOf(i / strips_.size(), i % strips_.size()), std::move((*patches)[i])});
     }
-    for (std::size_t band = 0; band < bands_.size(); ++band) {
+    for (std::size_t band = 0; band < bands.size(); ++band) {
       for (std::size_t strip = 0; strip < strips_.size(); ++strip) {
         const std::size_t before = (strip + strips_.size() - 1) % strips_.size();
         part_.edges.push_back(
             {{PatchOf(band, before) + ":u1", PatchOf(band, strip) + ":u0"}, strips_.size() > 1});
         if (band == 0) continue;
-        part_.edges.push_back(
-            {{PatchOf(band - 1, strip) + ":v1", PatchOf(band, strip) + ":v0"}, sharp_[band]});
+        part_.edges.push_back({{PatchOf(band - 1, strip) + ":v1", PatchOf(band, strip) + ":v0"},
+                               course_.Sharp(band)});
       }
     }
-    part_.ends = {EndAt(spans_.front().start), EndAt(spans_.back().end)};
+    part_.ends = {EndAt(body_.top.points().front().x), EndAt(body_.top.points().back().x)};
     for (const LinePoint& point : body_.top_roundness.points()) Stand(point.x);
     // Seen from the side the first two, the last one from above.
     const std::pair<const char*, const Line*> names[] = {
@@ -151,40 +126,15 @@ class Builder {
   }
 
  private:
-  // The stations, where a line has a point; the bands, which end where a line has a corner or is
-  // square; and the strips, which end at corners that are sharp somewhere.
+  // The bands along the lines, and the strips, which end at corners that are sharp somewhere.
   std::optional<Error> Divide() {
-    std::set<double> stations, corners, square;
-    for (const Line* line : lines_) {
-      const std::vector<LinePoint>& points = line->points();
-      if (points.front().x != lines_[0]->points().front().x ||
-          points.back().x != lines_[0]->points().back().x) {
-        return Error{"The lines of a body start and end at the same places"};
+    auto course = Course::Along(lines_);
+    if (!course) return course.error();
+    course_ = *std::move(course);
+    for (const Line* roundness : {lines_[3], lines_[4]}) {
+      for (std::size_t i = 0; i < roundness->points().size(); ++i) {
+        if (roundness->Square(i)) return Error{"The roundness of a body changes at once"};
       }
-      const bool is_outline = line != lines_[3] && line != lines_[4];
-      for (std::size_t i = 0; i < points.size(); ++i) {
-        stations.insert(points[i].x);
-        const bool is_end = i == 0 || i + 1 == points.size();
-        if (!points[i].smooth && !is_end) corners.insert(points[i].x);
-        if (line->Square(i)) {
-          if (!is_outline) return Error{"The roundness of a body changes at once"};
-          square.insert(points[i].x);
-        }
-      }
-    }
-    double v = *stations.begin();
-    for (auto next = stations.begin(); std::next(next) != stations.end(); ++next) {
-      const double start = *next, end = *std::next(next);
-      const bool from = square.contains(start), to = square.contains(end);
-      // It runs evenly at a plain end, and from standing still to that takes twice as long.
-      const double after = v + (from || to ? 2.0 : 1.0) * (end - start);
-      if (spans_.empty() || corners.contains(start) || from) {
-        bands_.push_back({{v}});
-        sharp_.push_back(corners.contains(start));
-      }
-      bands_.back().at.push_back(after);
-      spans_.push_back({start, end, from, to, v, after});
-      v = after;
     }
     const auto sharp = [](const Line& roundness) {
       // A line stays between its control points.
@@ -209,17 +159,14 @@ class Builder {
   }
 
   Cross CrossAt(std::size_t band, double v) const {
-    const auto own = std::find_if(spans_.begin(), spans_.end(), [&](const Span& span) {
-      return v < span.to || (v == span.to && v == bands_[band].at.back());
-    });
-    const Pace pace = own->At(v);
+    const Course::Place place = course_.At(band, v);
     const auto at = [&](const Line& line) {
-      const Passing passing = line.At(pace, v == own->to);
+      const Passing passing = place.On(line);
       return Moved{passing.value, passing.along};
     };
     const Moved top = at(body_.top), bottom = at(body_.bottom);
-    return {pace.x,
-            pace.first,
+    return {place.pace.x,
+            place.pace.first,
             at(body_.side),
             {0.5 * (top.value - bottom.value), 0.5 * (top.along - bottom.along)},
             {0.5 * (top.value + bottom.value), 0.5 * (top.along + bottom.along)},
@@ -229,7 +176,8 @@ class Builder {
 
   Section At(std::size_t band, double v) {
     const Cross here = CrossAt(band, v);
-    if (v != bands_.front().at.front() && v != bands_.back().at.back() && !closed_) {
+    if (v != course_.bands().front().at.front() && v != course_.bands().back().at.back() &&
+        !closed_) {
       const std::string place = " at " + Text(here.x) + " mm";
       if (!(here.half_height.value > 0.0)) {
         closed_ = Error{"The top line is not over the bottom line" + place};
@@ -271,7 +219,7 @@ class Builder {
   }
 
   std::string PatchOf(std::size_t band, std::size_t strip) const {
-    const std::string name = bands_.size() == 1 ? "skin" : "skin_" + std::to_string(band);
+    const std::string name = course_.bands().size() == 1 ? "skin" : "skin_" + std::to_string(band);
     return part_.id + "/" + name + "/" + std::to_string(strip);
   }
 
@@ -281,11 +229,7 @@ class Builder {
   }
 
   void Stand(double x) {
-    const auto span =
-        std::find_if(spans_.begin(), spans_.end(), [&](const Span& own) { return x <= own.end; });
-    const double v = x == span->start ? span->from : span->to;
-    std::size_t band = 0;
-    while (v > bands_[band].at.back()) ++band;
+    const auto [band, v] = course_.Of(x);
     core::Station station;
     station.patch = PatchOf(band, 0);
     station.v = v;
@@ -297,9 +241,7 @@ class Builder {
   const LinesBody& body_;
   double tolerance_;
   Part part_;
-  std::vector<Span> spans_;
-  std::vector<Band> bands_;
-  std::vector<bool> sharp_;  // Whether a line has a corner where a band starts.
+  Course course_;
   std::vector<std::vector<double>> strips_;
   std::optional<Error> closed_;  // Where the lines enclose nothing.
 };

@@ -33,8 +33,10 @@ target_compile_features(setuav-kernel-core PUBLIC cxx_std_20)
 
 add_library(setuav-kernel-airframe STATIC
   src/airframe/airfoil.cpp
+  src/airframe/blended_body.cpp
   src/airframe/body.cpp
   src/airframe/carried.cpp
+  src/airframe/course.cpp
   src/airframe/ending.cpp
   src/airframe/lines_body.cpp
   src/airframe/outline.cpp

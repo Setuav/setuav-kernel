@@ -13,6 +13,7 @@
 
 #include <memory>
 
+#include "setuav/airframe/blended_body.h"
 #include "setuav/airframe/body.h"
 #include "setuav/airframe/lines_body.h"
 #include "setuav/airframe/wing.h"
@@ -607,6 +608,67 @@ void BindWing(nb::module_& m) {
       "way at the parameters `at`.");
 }
 
+void BindBlendedBody(nb::module_& m) {
+  using namespace setuav::airframe;
+  nb::class_<WingEdge>(m, "WingEdge",
+                       "A section of a lifting surface, and which way its places go on from there: "
+                       "curves of one basis around it.")
+      .def(nb::init<Curve, Curve>(), "section"_a, "way"_a)
+      .def_ro("section", &WingEdge::section)
+      .def_ro("way", &WingEdge::way);
+  m.def(
+      "wing_edge", [](const Part& wing, double v) { return OrThrow(EdgeOf(wing, v)); }, "wing"_a,
+      "v"_a, "The section of a lifting surface at `v`.");
+  auto blended =
+      nb::class_<BlendedBody>(
+          m, "BlendedBody",
+          "A body that the middle of a wing widens into: from the side between a top and a bottom "
+          "line, from above between a front and a rear edge over how far out they are, up to the "
+          "wing "
+          "on the side of +y. The fullness says in % how far out its top and its bottom stay as "
+          "they "
+          "are in the middle.")
+          .def(nb::init<Line, Line, Line, Line, double, double, WingEdge>(), nb::kw_only(), "top"_a,
+               "bottom"_a, "front"_a, "rear"_a, "top_fullness"_a, "bottom_fullness"_a, "wing"_a)
+          .def(
+              "places",
+              [](const BlendedBody& self, const Numbers& u, const Numbers& out) {
+                std::vector<Vec3> places = OrThrow(PlacesOn(self, Span(u), Span(out)));
+                return Owned<RowsView>(std::move(places), {out.size(), u.size(), 3});
+              },
+              "u"_a, "out"_a,
+              "Where its surface has each of `u` so far `out` on the side of +y, in rows along "
+              "`u`; "
+              "0 is of its upper side and -0 of its lower one.");
+  blended.def(
+      "around",
+      [](const BlendedBody& self, const Numbers& x) {
+        std::vector<double> around = OrThrow(AroundTo(self, Span(x)));
+        return Owned<NumbersView>(std::move(around), {x.size()});
+      },
+      "x"_a,
+      "The `u` of the upper side that its middle has at each `x`; below 0 on the lower one.");
+  m.def(
+      "build_blended_body",
+      [](const std::string& id, std::string component, const Matrix& matrix,
+         const BlendedBody& body, double tolerance) {
+        Part part = OrThrow([&] {
+          nb::gil_scoped_release release;
+          return BuildBlendedBody(body, tolerance, id);
+        }());
+        part.component = std::move(component);
+        part.kind = "fuselage";
+        part.matrix = matrix;
+        return part;
+      },
+      "id"_a, "component"_a, "matrix"_a, "body"_a, nb::kw_only(), "tolerance"_a,
+      "The outer surface of a body that a wing widens into. Its `u` runs around it as around the "
+      "wing, its `v` from the one wing to the other.");
+  m.def("half_way", &HalfWay, "fullness"_a,
+        "Where on the way out, from 0 in the middle to 1 at the wing, a side of such a fullness "
+        "has left half of the middle behind.");
+}
+
 }  // namespace
 
 NB_MODULE(_kernel, m) {
@@ -616,4 +678,5 @@ NB_MODULE(_kernel, m) {
   BindContract(m);
   BindAirframe(m);
   BindWing(m);
+  BindBlendedBody(m);
 }
