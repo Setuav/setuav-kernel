@@ -18,6 +18,8 @@ struct Seam {
   std::vector<Vec3> places;
   std::vector<std::array<Vec3, 2>> outs;  // The normals of the first and the second hull at each.
   bool closed = false;
+  // The parts of both hulls that it runs over, by their numbers there.
+  std::array<std::vector<std::size_t>, 2> on = {};
 };
 
 // The rounding between two hulls: one patch behind the other, as the part `id`; its component, kind
@@ -30,6 +32,8 @@ struct Rolled {
   // Whether, along the first and along the last `u` of each patch, the ball does not touch a
   // surface but a sharp edge that it turns around.
   std::vector<std::array<bool, 2>> turns;
+  // The parts of the first and of the second hull that the ball touches, by their numbers there.
+  std::array<std::vector<std::size_t>, 2> on = {};
 };
 
 // A ball that rolls near a `place` is smaller: within `reach` of it the radius gets less, down to

@@ -738,6 +738,19 @@ class Reader {
 
 }  // namespace
 
+Part Renamed(Part part, const std::string& id) {
+  const auto rename = [&](std::string& name) {
+    if (name.starts_with(part.id)) name.replace(0, part.id.size(), id);
+  };
+  for (Patch& patch : part.patches) rename(patch.id);
+  for (SharedEdge& edge : part.edges) {
+    for (std::string& side : edge.between) rename(side);
+  }
+  for (Station& station : part.skeleton.stations) rename(station.patch);
+  part.id = id;
+  return part;
+}
+
 std::optional<Error> Check(const Document& document) { return Checker(document).All(); }
 
 Result<std::vector<std::byte>> Write(const Document& document) {

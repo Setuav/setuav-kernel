@@ -46,10 +46,11 @@ bool Overlap(const Box& a, const Box& b) {
 }
 
 // How far a place is from a box: 0 within it.
-double Away(const Box& box, Vec3 place) {
+double Away(const Box& box, Vec3 place, Vec3 counts) {
   Vec3 off;
   for (const auto axis : kAxes) {
-    off.*axis = std::max({box.low.*axis - place.*axis, place.*axis - box.high.*axis, 0.0});
+    off.*axis =
+        counts.*axis * std::max({box.low.*axis - place.*axis, place.*axis - box.high.*axis, 0.0});
   }
   return Length(off);
 }
@@ -288,13 +289,17 @@ std::vector<Crossing> Targets::Cross(const Targets& others) const {
   return all;
 }
 
-std::vector<Spot> Targets::Near(Vec3 place, double distance) const {
+std::vector<Spot> Targets::Near(Vec3 place, double distance, Vec3 counts) const {
+  const auto from = [&](Vec3 corner) {
+    const Vec3 way = corner - place;
+    return Vec3{counts.x * way.x, counts.y * way.y, counts.z * way.z};
+  };
   std::vector<Spot> all;
   std::vector<std::size_t> open{0};
   while (!open.empty()) {
     const Node& node = nodes_[open.back()];
     open.pop_back();
-    if (!(Away(node.box, place) <= distance)) continue;
+    if (!(Away(node.box, place, counts) <= distance)) continue;
     if (node.halves > 0) {
       open.push_back(node.halves);
       open.push_back(node.halves + 1);
@@ -305,7 +310,8 @@ std::vector<Spot> Targets::Near(Vec3 place, double distance) const {
     int of = 0;
     for (int n : {0, 1}) {
       const auto& [a, b, c] = Cell::kTriangles[n];
-      const Beside one = NearestOf({cell.corners[a], cell.corners[b], cell.corners[c]}, place);
+      const Beside one =
+          NearestOf({from(cell.corners[a]), from(cell.corners[b]), from(cell.corners[c])}, {});
       if (!(one.far < nearest.far)) continue;
       nearest = one;
       of = n;

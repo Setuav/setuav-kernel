@@ -52,8 +52,9 @@ class Targets {
   // or come as near to it as the tolerances, some may be missing and some too many.
   std::vector<Crossing> Cross(const Targets& others) const;
 
-  // About where each square that is within `distance` of a place is the nearest to it.
-  std::vector<Spot> Near(Vec3 place, double distance) const;
+  // About where each square that is within `distance` of a place is the nearest to it. `counts` is
+  // how much a way counts along x, y and z.
+  std::vector<Spot> Near(Vec3 place, double distance, Vec3 counts = {1.0, 1.0, 1.0}) const;
 
  private:
   // A square of one of the surfaces, by the triangles that stand for it.

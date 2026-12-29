@@ -91,6 +91,15 @@ TEST_CASE("A document comes back from its file bit for bit") {
   CHECK(*Write(*back) == *file);
 }
 
+TEST_CASE("A part by another name is still within the contract") {
+  Document document = Everything();
+  document.joints.clear();
+  document.mirrored.clear();
+  for (Part& part : document.parts) part = Renamed(part, "new-" + part.id);
+  CHECK(document.parts[0].patches[0].id == "new-body/skin");
+  CHECK_FALSE(Check(document));
+}
+
 TEST_CASE("A document that breaks the contract is not written") {
   const auto broken = [](auto change) {
     Document document = Everything();

@@ -34,6 +34,8 @@ class Hull {
   double fineness() const { return fineness_; }
   const Targets& targets() const { return targets_; }
   const Surface& surface(std::size_t number) const { return targets_.surfaces()[number]; }
+  // Which of its parts a surface is of, or closes.
+  std::size_t PartOf(std::size_t surface) const { return part_of_[surface]; }
 
   // The place on the edge of the surface that goes on beyond an edge; none if there is no such.
   std::optional<Rim> Beyond(const Rim& rim) const;
@@ -55,6 +57,7 @@ class Hull {
 
   Targets targets_;
   std::vector<Edge> edges_;
+  std::vector<std::size_t> part_of_;
   double within_ = 0.0;  // How far two edges that are one may be from each other.
   double fineness_ = 0.0;
 };
@@ -72,8 +75,10 @@ RimPoint AtRim(const Surface& surface, int side, double along);
 // How far along an edge it is the nearest to a place, from about `along` on.
 double NearestAlong(const Surface& surface, int side, double along, Vec3 place);
 
-// Where a surface is the nearest to a place, by `u` and `v`, from about `from` on.
-std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> from, Vec3 place);
+// Where a surface is the nearest to a place, by `u` and `v`, from about `from` on. `counts` is how
+// much a way counts along x, y and z.
+std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> from, Vec3 place,
+                                Vec3 counts = {1.0, 1.0, 1.0});
 
 // A place on a surface and the normal there, of length 1, with their derivatives. Beside the
 // surface they go on straight.

@@ -102,6 +102,9 @@ struct Document {
   std::vector<Joint> joints;
 };
 
+// `part` by another name, with which those of its patches begin then.
+Part Renamed(Part part, const std::string& id);
+
 // What of `document` breaks the contract, the first of it.
 std::optional<Error> Check(const Document& document);
 

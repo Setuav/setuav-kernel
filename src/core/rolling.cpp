@@ -6,6 +6,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -944,6 +945,15 @@ Result<Surface> StripOf(const Path& path, bool rolls, double tolerance) {
   return Surface::Make(*around, curves->front().basis(), std::move(points), std::move(weights));
 }
 
+// The parts of `hull`, the first or the second one, that `trip` touches.
+std::vector<std::size_t> PartsOn(const Hull& hull, int number, const Trip& trip) {
+  std::set<std::size_t> found;
+  for (const Stretch& stretch : trip.stretches) {
+    for (const Ball& ball : stretch.balls) found.insert(hull.PartOf(ball.touch[number].surface));
+  }
+  return {found.begin(), found.end()};
+}
+
 Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id) {
   Rolled rounding;
   std::vector<Surface> surfaces;
@@ -1051,6 +1061,7 @@ Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<c
   }
   for (const Trip& trip : trips) {
     Seam seam{{}, {}, !trip.stopped};
+    for (int n : {0, 1}) seam.on[n] = PartsOn(*meeting.hulls_[n], n, trip);
     std::vector<Start> starts;
     for (const Stretch& stretch : trip.stretches) {
       const Ball* last = nullptr;
@@ -1119,6 +1130,7 @@ Result<std::vector<Rolled>> Meeting::Round(
     auto rounding = Leave(tables[s], trip, id + "/" + std::to_string(roundings.size() + 1));
     if (!rounding) return rounding.error();
     roundings.push_back(*std::move(rounding));
+    for (int n : {0, 1}) roundings.back().on[n] = PartsOn(*hulls_[n], n, trip);
   }
   return roundings;
 }

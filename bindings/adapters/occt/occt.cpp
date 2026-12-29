@@ -68,17 +68,41 @@ Handle(Geom_BSplineSurface) SurfaceOf(const Surface& surface) {
                                  surface.u().degree(), surface.v().degree());
 }
 
+// Whether the two edges along the length of `surface`, or the two around it, meet: at an end that
+// is no point itself.
+bool MeetsItself(const Handle(Geom_BSplineSurface) & surface, bool around) {
+  double u[2], v[2];
+  surface->Bounds(u[0], u[1], v[0], v[1]);
+  const auto apart = [&](double u0, double v0, double u1, double v1) {
+    return surface->Value(u0, v0).Distance(surface->Value(u1, v1)) > Precision::Confusion();
+  };
+  for (int end : {0, 1}) {
+    const double middle = 0.5 * (around ? u[0] + u[1] : v[0] + v[1]);
+    if (around ? !apart(u[0], v[end], u[1], v[end]) && apart(u[0], v[end], middle, v[end])
+               : !apart(u[end], v[0], u[end], v[1]) && apart(u[end], v[0], u[end], middle)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::vector<TopoDS_Face> FacesIn(const Part& part) {
   std::vector<TopoDS_Face> faces;
   for (const core::Patch& patch : part.patches) {
     const Handle(Geom_BSplineSurface) surface = SurfaceOf(patch.surface);
     double u0, u1, v0, v1;
     surface->Bounds(u0, u1, v0, v1);
-    std::vector<double> cuts{u0, u1};
-    if (surface->IsUClosed()) cuts.insert(cuts.begin() + 1, 0.5 * (u0 + u1));
-    for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
-      faces.push_back(
-          BRepBuilderAPI_MakeFace(surface, cuts[i], cuts[i + 1], v0, v1, Precision::Confusion()));
+    std::vector<double> around{u0, u1}, along{v0, v1};
+    if (MeetsItself(surface, true)) around.insert(around.begin() + 1, 0.5 * (u0 + u1));
+    if (MeetsItself(surface, false)) along.insert(along.begin() + 1, 0.5 * (v0 + v1));
+    for (std::size_t j = 0; j + 1 < along.size(); ++j) {
+      for (std::size_t i = 0; i + 1 < around.size(); ++i) {
+        // Each on a surface of its own: an edge has one curve on every surface, and where two of
+        // these faces meet it is at both ends of that.
+        const Handle(Geom_Surface) own = Handle(Geom_Surface)::DownCast(surface->Copy());
+        faces.push_back(BRepBuilderAPI_MakeFace(own, around[i], around[i + 1], along[j],
+                                                along[j + 1], Precision::Confusion()));
+      }
     }
   }
   return faces;

@@ -364,7 +364,11 @@ void BindContract(nb::module_& m) {
       .def_ro("chord", &Station::chord)
       .def_ro("twist", &Station::twist)
       .def_ro("profile", &Station::profile);
-  nb::class_<Control>(m, "Control")
+  nb::class_<Control>(m, "Control",
+                      "A control surface: from where to where along the span, and both ends of its "
+                      "hinge.")
+      .def(nb::init<std::string, std::array<double, 2>, std::array<Vec3, 2>>(), "component"_a,
+           "span"_a, "hinge"_a)
       .def_ro("component", &Control::component)
       .def_ro("span", &Control::span)
       .def_ro("hinge", &Control::hinge);
@@ -380,7 +384,23 @@ void BindContract(nb::module_& m) {
       .def_ro("patches", &Part::patches)
       .def_ro("edges", &Part::edges)
       .def_ro("ends", &Part::ends)
-      .def_ro("skeleton", &Part::skeleton);
+      .def_ro("skeleton", &Part::skeleton)
+      .def(
+          "placed",
+          [](const Part& self, const std::string& id, std::string component, std::string kind,
+             const Matrix& matrix, const std::array<End, 2>& ends, std::vector<Control> controls) {
+            Part part = Renamed(self, id);
+            part.component = std::move(component);
+            part.kind = std::move(kind);
+            part.matrix = matrix;
+            part.ends = ends;
+            part.skeleton.controls = std::move(controls);
+            return part;
+          },
+          "id"_a, "component"_a, "kind"_a, "matrix"_a, nb::kw_only(), "ends"_a,
+          "controls"_a = std::vector<Control>{},
+          "The part as it is in a document: by its name there, for what it draws, where it stands, "
+          "what is at its ends and which control surfaces are cut from it.");
   nb::class_<MirroredPart>(m, "MirroredPart")
       .def(nb::init<std::string, std::string, std::string, Matrix>(), "id"_a, "component"_a,
            "mirror_of"_a, "matrix"_a)
@@ -474,19 +494,24 @@ void BindRolling(nb::module_& m) {
                             {self.outs.size(), 2, 3});
           },
           nb::rv_policy::reference_internal, "The normals of both hulls at each place.")
-      .def_ro("closed", &Seam::closed);
+      .def_ro("closed", &Seam::closed)
+      .def_ro("on", &Seam::on,
+              "The parts of both hulls that it runs over, by their numbers there.");
   nb::class_<Narrowing>(m, "Narrowing",
                         "Within `reach` of a place the radius of a ball gets less, down to `least` "
                         "with its centre there.")
       .def(nb::init<Vec3, double, double>(), "place"_a, "least"_a, "reach"_a);
   nb::class_<Rolled>(m, "Rolled",
                      "The rounding along a seam, between the places where a ball that rolls there "
-                     "touches both hulls. It leaves them as they bend. Its `u` runs from the "
+                     "touches both hulls: the arc of a circle across. Its `u` runs from the "
                      "second hull to the first one, its `v` along the seam.")
       .def_ro("part", &Rolled::part)
       .def_ro("turns", &Rolled::turns,
               "Whether, along the first and along the last `u` of each patch, the ball turns "
-              "around a sharp edge.");
+              "around a sharp edge.")
+      .def_ro("on", &Rolled::on,
+              "The parts of the first and of the second hull that the ball touches, by their "
+              "numbers there.");
   nb::class_<Meeting>(m, "Meeting", "Where two hulls meet.")
       .def_static(
           "of",

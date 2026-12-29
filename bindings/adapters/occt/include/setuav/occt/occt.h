@@ -8,8 +8,8 @@
 
 namespace setuav::occt {
 
-// The faces of `part` in its own frame, one for each patch and in their order; two for one that
-// closes around the section, as OpenCASCADE's intersections do not end on a face that meets itself.
+// The faces of `part` in its own frame, one for each patch and in their order; two for one of which
+// two edges meet, as OpenCASCADE does not find its way around a face that meets itself.
 core::Result<std::vector<TopoDS_Shape>> FacesOf(const core::Part& part);
 
 // The solid that `part` encloses, in its own frame, its flat ends closed by a plane. Fails if it

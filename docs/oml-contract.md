@@ -76,6 +76,8 @@ The edges of a patch are named `<patch>:u0`, `u1`, `v0` and `v1`; `<part>:v0` is
 
 `lands_on` holds the `trace` of the edge: a list of patches of the host, each with a curve in its `u` and `v`; it is empty where it is not worked out. The host itself comes whole. `within` is how far the edge may be from the host's surface.
 
+What runs over several parts of the host has a `lands_on` for each. A part `enters` with all that it shares edges with: a wing does so with its root.
+
 Where two parts meet, their joint is `enters`. If it is rounded, the surface of that is a part of the kind `rounding`. It lands on both of them, and what they have between it and the seam is no longer outside.
 
 ## 7. Tolerance
@@ -128,7 +130,7 @@ A `profile` is a `shape` and its sizes, in the plane of the section around its m
 | `triangle`, and `triangle_down` with its tip below | `base_width`, `height`, `corner_radius` |
 | `polygon` | `y0`, `z0`, `radius0` and on, for each corner |
 
-A lifting surface also holds its `controls`: the `component` of each, the `span` it takes and the two points of its `hinge`. The surface comes whole; a reader that needs a control on its own cuts it there.
+A lifting surface also holds its `controls`: the `component` of each, the `span` it takes, from and to which `v`, and the two points of its `hinge`, inside the wing between its two sides. The surface comes whole; a reader that needs a control on its own cuts it there.
 
 ## 9. How each shape comes out
 

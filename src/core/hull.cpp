@@ -105,13 +105,18 @@ double NearestAlong(const Surface& surface, int side, double along, Vec3 place) 
 }
 
 // The same for both numbers. One at an end of the surface stays there while it is drawn beyond.
-std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> from, Vec3 place) {
+std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> from, Vec3 place,
+                                Vec3 counts) {
+  const auto counted = [&](Vec3 way) {
+    return Vec3{counts.x * way.x, counts.y * way.y, counts.z * way.z};
+  };
   const std::array<const Basis*, 2> bases{&surface.u(), &surface.v()};
   std::array<double, 2> at = from;
   double last = std::numeric_limits<double>::infinity();
   while (true) {
-    const SurfacePoint here = surface.At(at[0], at[1]);
-    const Vec3 off = here.place - place;
+    SurfacePoint here = surface.At(at[0], at[1]);
+    const Vec3 off = counted(here.place - place);
+    for (Vec3* way : {&here.u, &here.v, &here.uu, &here.uv, &here.vv}) *way = counted(*way);
     const std::array<double, 2> pull{-Dot(off, here.u), -Dot(off, here.v)};
     double uu = Dot(here.u, here.u), uv = Dot(here.u, here.v), vv = Dot(here.v, here.v);
     const double bent_uu = uu + Dot(off, here.uu), bent_uv = uv + Dot(off, here.uv),
@@ -190,9 +195,11 @@ Result<std::vector<Hull::Edge>> Hull::EdgesOf(const std::vector<Surface>& surfac
 
 Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fineness) {
   std::vector<Surface> surfaces;
+  std::vector<std::size_t> part_of;
   // The edges at ends that are flat, by part and end.
   std::vector<std::vector<Rim>> flat;
-  for (const auto& [part, matrix] : parts) {
+  for (std::size_t number = 0; number < parts.size(); ++number) {
+    const auto& [part, matrix] = parts[number];
     std::size_t first = surfaces.size();
     for (int end : {0, 1}) {
       if (part.ends[end] != End::kFlat) continue;
@@ -206,6 +213,7 @@ Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fi
       auto moved = Moved(patch.surface, matrix);
       if (!moved) return moved.error();
       surfaces.push_back(*std::move(moved));
+      part_of.push_back(number);
     }
   }
   auto targets = Targets::Of(surfaces, fineness);
@@ -241,8 +249,10 @@ Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fi
       auto closing = Closing(surfaces[rim.surface], rim.side, (1.0 / count) * middle);
       if (!closing) return closing.error();
       surfaces.push_back(*std::move(closing));
+      part_of.push_back(part_of[rim.surface]);
     }
   }
+  hull.part_of_ = std::move(part_of);
   if (surfaces.size() == own) return hull;
   edges = EdgesOf(surfaces, own, fineness);
   if (!edges) return edges.error();

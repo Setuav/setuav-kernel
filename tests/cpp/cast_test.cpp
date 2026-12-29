@@ -4,6 +4,7 @@
 #include <random>
 
 #include "setuav/core/contract.h"
+#include "setuav/core/hull.h"
 #include "shapes.h"
 
 using namespace shapes;
@@ -53,3 +54,22 @@ TEST_CASE("A place on an edge and at a pole is met once") {
 }
 
 TEST_CASE("There is nothing to meet without a surface") { CHECK_FALSE(Targets::Of({}, 0.05)); }
+
+TEST_CASE("The nearest place of a surface counts each way as it is told to") {
+  // A flat square across the plane z = x: seen from above, x counting more moves the nearest place.
+  const auto line = Basis::Make(1, {0, 0, 1, 1});
+  REQUIRE(line);
+  auto surface = Surface::Make(*line, *line, {{0, 0, 0}, {10, 0, 10}, {0, 10, 0}, {10, 10, 10}});
+  REQUIRE(surface);
+  const Vec3 place{0, 5, 10}, counts{3, 1, 1};
+  // Of 9 x^2 + (x - 10)^2 the least is at x = 1.
+  auto targets = Targets::Of({*surface}, 0.01);
+  REQUIRE(targets);
+  CHECK(targets->Near(place, 9.4, counts).empty());
+  const std::vector<Spot> near = targets->Near(place, 9.5, counts);
+  REQUIRE(!near.empty());
+  for (const Spot& spot : near) {
+    const auto [u, v] = NearestOn(*surface, {spot.u, spot.v}, place, counts);
+    CHECK(Length(surface->At(u, v).place - Vec3{1, 5, 1}) < 1e-9);
+  }
+}
