@@ -1,5 +1,6 @@
 #include "setuav/core/rolling.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
 
@@ -119,6 +120,51 @@ TEST_CASE("A ball turns around the sharp edges of a mast") {
     const double off = std::hypot(std::hypot(across, beside) - radius, place.z - radius);
     CHECK(std::abs(off - radius) <= kTolerance + 2.0 * kOnePlace);
   });
+}
+
+TEST_CASE("A ball gets smaller near a place") {
+  const double radius = 4.0;
+  const Narrowing corner[] = {{{20, 5, 0}, 0.05, 30.0}};
+  const Vec3 near{17, 8, 4};
+  const BallSize there = SizeAt(radius, corner, near);
+  CHECK(there.radius > 0.05);
+  CHECK(there.radius < radius);
+  for (const Vec3 way : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+    const double after = SizeAt(radius, corner, near + 1e-4 * way).radius;
+    const double before = SizeAt(radius, corner, near - 1e-4 * way).radius;
+    CHECK(std::abs((after - before) / 2e-4 - Dot(there.by, way)) < 1e-6);
+  }
+  CHECK(SizeAt(radius, corner, {-20, 5, 0}).radius == radius);
+
+  const auto ground = HullOf({Face({-100, -100, 0}, {200, 0, 0}, {0, 200, 0})});
+  const auto meeting = Meeting::Of(HullOf(Mast()), ground, kTolerance);
+  REQUIRE(meeting);
+  const std::vector<Narrowing> narrowings[] = {{corner[0]}};
+  const auto roundings = meeting->Round(radius, kTolerance, "joint", narrowings);
+  REQUIRE(roundings);
+  REQUIRE(roundings->size() == 1);
+  double least = radius, most = 0.0;
+  for (const Patch& patch : roundings->front().part.patches) {
+    const Steps steps = *StepsWithin(patch.surface, 0.05);
+    for (double v : steps.v) {
+      // The ball stands on the ground, as far from the mast.
+      const Vec3 foot = patch.surface.At(0.0, v).place, side = patch.surface.At(1.0, v).place;
+      const double size =
+          std::hypot(std::max(std::abs(foot.x) - 20.0, 0.0), std::max(std::abs(foot.y) - 5.0, 0.0));
+      const Vec3 centre{foot.x, foot.y, size};
+      CHECK(std::abs(foot.z) <= kTolerance);
+      CHECK(std::abs(size - SizeAt(radius, corner, centre).radius) <= 2.0 * kTolerance);
+      CHECK(std::abs(Length(side - centre) - size) <= 3.0 * kTolerance);
+      least = std::min(least, size);
+      most = std::max(most, size);
+    }
+  }
+  CHECK(least < 0.5);
+  CHECK(std::abs(most - radius) <= kTolerance);
+
+  const std::vector<Narrowing> sudden[] = {{{{20, 5, 0}, 0.05, 10.0}}};
+  CHECK_FALSE(meeting->Round(radius, kTolerance, "joint", sudden));
+  CHECK_FALSE(meeting->Round(radius, kTolerance, "joint", std::array<std::vector<Narrowing>, 2>{}));
 }
 
 TEST_CASE("A ball too large for a hollow touches both of its sides") {

@@ -16,6 +16,7 @@ namespace setuav::core {
 // does not ends at an edge that nothing goes on from.
 struct Seam {
   std::vector<Vec3> places;
+  std::vector<std::array<Vec3, 2>> outs;  // The normals of the first and the second hull at each.
   bool closed = false;
 };
 
@@ -29,6 +30,21 @@ struct Rolled {
   std::vector<std::array<bool, 2>> turns;
 };
 
+// A ball that rolls near a `place` is smaller: within `reach` of it the radius gets less, down to
+// `least` if its centre were there. A rounding gets out of a sharp corner like that.
+struct Narrowing {
+  Vec3 place;
+  double least = 0.0;
+  double reach = 0.0;
+};
+
+// How large a ball of `radius` is with its centre at a place, and how that grows from there on.
+struct BallSize {
+  double radius;
+  Vec3 by;
+};
+BallSize SizeAt(double radius, std::span<const Narrowing> narrowings, Vec3 centre);
+
 class Meeting {
  public:
   // All lines along which `first` and `second` meet, within `tolerance`. Where they only touch,
@@ -38,9 +54,11 @@ class Meeting {
 
   const std::vector<Seam>& seams() const { return seams_; }
 
-  // The roundings of all of them by a ball outside of both hulls. Fails unless it gets around and
-  // touches nothing else on its way.
-  Result<std::vector<Rolled>> Round(double radius, double tolerance, const std::string& id) const;
+  // The roundings of all of them by a ball outside of both hulls, which is smaller near the
+  // `narrowings` of each seam, if there are any. Fails unless it gets around and touches nothing
+  // else on its way.
+  Result<std::vector<Rolled>> Round(double radius, double tolerance, const std::string& id,
+                                    std::span<const std::vector<Narrowing>> narrowings = {}) const;
 
  private:
   Meeting(std::shared_ptr<const Hull> first, std::shared_ptr<const Hull> second)

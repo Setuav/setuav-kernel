@@ -467,7 +467,18 @@ void BindRolling(nb::module_& m) {
           "places",
           [](const Seam& self) { return PlacesView(Data(self.places), {self.places.size(), 3}); },
           nb::rv_policy::reference_internal)
+      .def_prop_ro(
+          "outs",
+          [](const Seam& self) {
+            return RowsView(self.outs.empty() ? nullptr : &self.outs.front()[0].x,
+                            {self.outs.size(), 2, 3});
+          },
+          nb::rv_policy::reference_internal, "The normals of both hulls at each place.")
       .def_ro("closed", &Seam::closed);
+  nb::class_<Narrowing>(m, "Narrowing",
+                        "Within `reach` of a place the radius of a ball gets less, down to `least` "
+                        "with its centre there.")
+      .def(nb::init<Vec3, double, double>(), "place"_a, "least"_a, "reach"_a);
   nb::class_<Rolled>(m, "Rolled",
                      "The surface that a ball leaves which rolls along a seam: its `u` runs over "
                      "it from the second hull to the first one, its `v` along it.")
@@ -490,10 +501,11 @@ void BindRolling(nb::module_& m) {
       .def(
           "rounded",
           [](const Meeting& self, const std::string& id, const std::string& component,
-             double radius, double tolerance) {
+             double radius, double tolerance,
+             const std::vector<std::vector<Narrowing>>& narrowings) {
             std::vector<Rolled> roundings = OrThrow([&] {
               nb::gil_scoped_release release;
-              return self.Round(radius, tolerance, id);
+              return self.Round(radius, tolerance, id, narrowings);
             }());
             for (Rolled& rounding : roundings) {
               rounding.part.component = component;
@@ -503,7 +515,10 @@ void BindRolling(nb::module_& m) {
             return roundings;
           },
           "id"_a, "component"_a, "radius"_a, nb::kw_only(), "tolerance"_a,
-          "What a ball leaves that rolls along each seam, outside of both hulls.");
+          "narrowings"_a = std::vector<std::vector<Narrowing>>{},
+          "What a ball leaves that rolls along each seam, outside of both hulls. It is smaller "
+          "near "
+          "the narrowings, a list for each seam or none at all.");
 }
 
 void BindAirframe(nb::module_& m) {

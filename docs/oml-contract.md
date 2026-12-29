@@ -140,7 +140,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 | Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip |
 | Round and sharp tip | One over a round edge, two that meet at a sharp one |
 | Straight, continuous and blended root | One, from the wing's root to the plane of symmetry or into the body |
-| Rounding | One behind the other along the seam, which closes: one for each stretch in which a ball that rolls along there touches the same surface or turns around the same sharp edge. `u0` lands on what the part stands on and `u1` on the part. In a hollow too narrow for the ball it touches both sides, and its edge spans the bottom. |
+| Rounding | One behind the other along the seam, which closes: one for each stretch in which a ball that rolls along there touches the same surface or turns around the same sharp edge. `u0` lands on what the part stands on and `u1` on the part. In a hollow too narrow for the ball it touches both sides, and its edge spans the bottom. Near given places the ball gets smaller: beside a trailing edge, for the rounding to end there and not to turn around it. |
 | Root tangent to its body | One of degree 5 in `v`. Its six rows of points are the landing line, two that follow the body's direction and bend, two that follow the wing's, and the wing's section. |
 
 On a lifting surface and what carries its section on, a place is found without searching: `u` is the root of the share of the chord that it lies behind the leading edge, above 0 on the upper side of one towards +Y and on the lower side of one towards -Y, and `v` of a lifting surface is how far y goes along the span. By the root a round nose is smooth.

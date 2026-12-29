@@ -17,6 +17,8 @@ namespace {
 const Error kTooLarge{"The radius is too large there"};
 const Error kOpen{"It runs over an open end"};
 const Error kCorner{"It runs into a corner"};
+const Error kNoRadius{"There is no such radius"};
+const Error kTooSudden{"It gets smaller too suddenly"};
 
 constexpr double kEndless = std::numeric_limits<double>::infinity();
 
@@ -163,21 +165,35 @@ bool AreFinite(const Four& numbers) {
 
 // A ball that touches two hulls from outside. One without a size is a place where they meet.
 struct Ball {
+  double grown = 0.0;  // The share of what it is to have that its radius has.
   double radius = 0.0;
   Touch touch[2];
   Contact at[2];
   Vec3 centre;
+  // How the radius changes with where the hulls have its centre for a radius that stays, and with
+  // that share.
+  Vec3 radius_by;
+  double radius_by_grown = 0.0;
 
   double& Number(int k) { return touch[k / 2].at[k % 2]; }
   double Number(int k) const { return touch[k / 2].at[k % 2]; }
-  // Its centre as a hull has it, and how that moves by a number.
+  // Its centre as a hull has it, and how that moves by a number for a radius that stays.
   Vec3 CentreOf(int n) const { return at[n].place + radius * at[n].normal; }
-  Vec3 CentreBy(int k) const {
+  Vec3 OwnBy(int k) const {
     return at[k / 2].place_by[k % 2] + radius * at[k / 2].normal_by[k % 2];
   }
+  double RadiusBy(int k) const { return Dot(radius_by, OwnBy(k)); }
+  double RadiusBy(const Four& by) const {
+    return by[0] * RadiusBy(0) + by[1] * RadiusBy(1) + by[2] * RadiusBy(2) + by[3] * RadiusBy(3);
+  }
+  Vec3 Out() const { return 0.5 * (at[0].normal + at[1].normal); }
+  // How far the first hull has its centre from where the second one has it, by a number.
+  Vec3 ApartBy(int k) const {
+    return (k < 2 ? 1.0 : -1.0) * OwnBy(k) + RadiusBy(k) * (at[0].normal - at[1].normal);
+  }
+  Vec3 CentreBy(int k) const { return 0.5 * OwnBy(k) + RadiusBy(k) * Out(); }
   Vec3 CentreBy(const Four& by) const {
-    return 0.5 *
-           (by[0] * CentreBy(0) + by[1] * CentreBy(1) + by[2] * CentreBy(2) + by[3] * CentreBy(3));
+    return by[0] * CentreBy(0) + by[1] * CentreBy(1) + by[2] * CentreBy(2) + by[3] * CentreBy(3);
   }
   Vec3 PlaceBy(int n, const Four& by) const {
     return by[2 * n] * at[n].place_by[0] + by[2 * n + 1] * at[n].place_by[1];
@@ -198,7 +214,7 @@ struct Hold {
 Hold Across(const Ball& ball, Vec3 way) {
   Hold hold;
   for (int k = 0; k < 4; ++k) {
-    hold.by[k] = 0.5 * Dot(ball.CentreBy(k), way);
+    hold.by[k] = Dot(ball.CentreBy(k), way);
     hold.at[k] = ball.Number(k);
   }
   return hold;
@@ -216,7 +232,7 @@ Hold Fixed(const Ball& ball, int k) {
 Four Change(const Ball& ball, const Hold& hold, const Four& by) {
   std::array<Four, 4> columns;
   for (int k = 0; k < 4; ++k) {
-    const Vec3 way = k < 2 ? ball.CentreBy(k) : -ball.CentreBy(k);
+    const Vec3 way = ball.ApartBy(k);
     columns[k] = {way.x, way.y, way.z, hold.by[k]};
   }
   return Solved(columns, by);
@@ -225,25 +241,30 @@ Four Change(const Ball& ball, const Hold& hold, const Four& by) {
 // How they change for each mm that it rolls along a way.
 Four Rolling(const Ball& ball, Vec3 way) {
   // What leaves the centres together, by Cramer's rule: it is there even where they do not get on.
-  const Vec3 a = ball.CentreBy(0), b = ball.CentreBy(1), c = ball.CentreBy(2), d = ball.CentreBy(3);
+  const Vec3 a = ball.ApartBy(0), b = ball.ApartBy(1), c = ball.ApartBy(2), d = ball.ApartBy(3);
   const Vec3 first = Cross(a, b), second = Cross(c, d);
-  Four by{Dot(b, second), -Dot(a, second), -Dot(d, first), Dot(c, first)};
-  const double pace = Dot(by[0] * a + by[1] * b, way);
+  Four by{Dot(b, second), -Dot(a, second), Dot(d, first), -Dot(c, first)};
+  const double pace = Dot(ball.CentreBy(by), way);
   for (double& number : by) number /= pace;
   return by;
 }
 
-// The hulls that balls lie on.
+// The hulls that balls lie on, and how large these are.
 class Table {
  public:
-  Table(const std::array<std::shared_ptr<const Hull>, 2>& hulls, double tolerance)
-      : hulls_{hulls[0].get(), hulls[1].get()}, tolerance_(tolerance) {}
+  Table(const std::array<std::shared_ptr<const Hull>, 2>& hulls, double tolerance,
+        double radius = 0.0, std::span<const Narrowing> narrowings = {})
+      : hulls_{hulls[0].get(), hulls[1].get()},
+        tolerance_(tolerance),
+        radius_(radius),
+        narrowings_(narrowings) {}
 
   const Hull& hull(int n) const { return *hulls_[n]; }
   double tolerance() const { return tolerance_; }
 
   void Look(Ball& ball) const {
     for (int n : {0, 1}) ball.at[n] = core::Look(*hulls_[n], ball.touch[n]);
+    Size(ball);
     ball.centre = 0.5 * (ball.CentreOf(0) + ball.CentreOf(1));
   }
 
@@ -263,9 +284,36 @@ class Table {
   bool Slip(Ball& ball, int k) const;
 
  private:
+  void Size(Ball& ball) const;
+
   std::array<const Hull*, 2> hulls_;
   double tolerance_;
+  double radius_;
+  std::span<const Narrowing> narrowings_;
 };
+
+// How large the ball is depends on where its centre is, and that on how large it is. As the one
+// changes by less than the other there is one such radius, and each of Newton's steps to it is
+// shorter than the last until they are what `double` rounds.
+void Table::Size(Ball& ball) const {
+  if (narrowings_.empty()) {
+    ball.radius = ball.grown * radius_;
+    ball.radius_by_grown = radius_;
+    return;
+  }
+  const Vec3 middle = 0.5 * (ball.at[0].place + ball.at[1].place), out = ball.Out();
+  for (double last = kEndless;;) {
+    const BallSize there = SizeAt(radius_, narrowings_, middle + ball.radius * out);
+    const Vec3 by = ball.grown * there.by;
+    const double per = 1.0 / (1.0 - Dot(by, out));
+    const double step = per * (ball.grown * there.radius - ball.radius);
+    ball.radius_by = (0.5 * per) * by;
+    ball.radius_by_grown = per * there.radius;
+    if (!(std::abs(step) < last)) break;
+    ball.radius += step;
+    last = std::abs(step);
+  }
+}
 
 // Newton's steps until the ball touches both hulls, within `kOnePlace`. The first may lead
 // anywhere; from there on each leaves less than half of what was off, or there is no such ball.
@@ -303,7 +351,7 @@ bool Table::Settle(Ball& ball, const Hold& hold) const {
 std::optional<double> Table::Left(const Ball& ball, int k) const {
   const auto [low, high] = Room(*hulls_[k / 2], ball.touch[k / 2], k % 2);
   const double at = ball.Number(k), end = std::clamp(at, low, high);
-  if (std::abs(at - end) * Length(ball.CentreBy(k)) <= kOnePlace) return std::nullopt;
+  if (std::abs(at - end) * Length(ball.OwnBy(k)) <= kOnePlace) return std::nullopt;
   return end;
 }
 
@@ -546,7 +594,7 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
         trip.stopped = kTooLarge;
         return trip;
       }
-      const Vec3 centre = ball.centre + far * way;
+      const Vec3 centre = ball.centre + far * ball.CentreBy(by);
       next = ball;
       for (int k = 0; k < 4; ++k) next.Number(k) += far * by[k];
       table.Look(next);
@@ -615,7 +663,7 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
     const bool again = std::any_of(without_way.begin(), without_way.end(), [&](const Ball& was) {
       bool like = ball.touch[0].IsLike(was.touch[0]) && ball.touch[1].IsLike(was.touch[1]);
       for (int k = 0; k < 4; ++k) {
-        const double moved = (ball.Number(k) - was.Number(k)) * Length(ball.CentreBy(k));
+        const double moved = (ball.Number(k) - was.Number(k)) * Length(ball.OwnBy(k));
         like = like && std::abs(moved) <= 2.0 * kOnePlace;
       }
       return like;
@@ -637,19 +685,19 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
 }
 
 // Lets a ball without a size grow where it is, along the plane that is square to its way.
-std::optional<Ball> Grown(const Table& table, Ball ball, double radius) {
+std::optional<Ball> Grown(const Table& table, Ball ball) {
   const Vec3 way = ball.Way();
-  double more = radius;
-  while (ball.radius < radius) {
-    more = std::min(more, radius - ball.radius);
-    if (ball.radius + more == ball.radius) return std::nullopt;
-    const Vec3 apart = ball.at[1].normal - ball.at[0].normal;
-    const Vec3 both = 0.5 * (ball.at[0].normal + ball.at[1].normal);
+  double more = 1.0;
+  while (ball.grown < 1.0) {
+    more = std::min(more, 1.0 - ball.grown);
+    if (ball.grown + more == ball.grown) return std::nullopt;
+    const Vec3 apart = ball.radius_by_grown * (ball.at[1].normal - ball.at[0].normal);
+    const Vec3 both = ball.radius_by_grown * ball.Out();
     const Four by = Change(ball, Across(ball, way), {apart.x, apart.y, apart.z, -Dot(both, way)});
     if (!AreFinite(by)) return std::nullopt;
     const Vec3 centre = both + ball.CentreBy(by);
     Ball next = ball;
-    next.radius += more;
+    next.grown += more;
     for (int k = 0; k < 4; ++k) next.Number(k) += more * by[k];
     table.Look(next);
     const double off = table.Settle(next, Across(next, way))
@@ -676,9 +724,10 @@ std::optional<Ball> Grown(const Table& table, Ball ball, double radius) {
 // ---- What it leaves
 
 // Where a ball is, the ways from there to the places where it touches the second hull and the first
-// one, of length 1, and how all of these move.
+// one, of length 1, and how all of these move; and how large it is.
 struct Arc {
   Vec3 centre, centre_by, second, first, second_by, first_by;
+  double radius, radius_by;
 };
 
 // Balls all along a stretch.
@@ -725,14 +774,14 @@ class Way {
     double pace = 0.0;
     for (int k = 0; k < 4; ++k) {
       hold.by[k] =
-          0.5 * Dot(ball.CentreBy(k), centre) + Dot(ball.at[k / 2].place_by[k % 2], places[k / 2]);
+          Dot(ball.CentreBy(k), centre) + Dot(ball.at[k / 2].place_by[k % 2], places[k / 2]);
       hold.at[k] = ball.Number(k);
       pace += hold.by[k] * by[k];
     }
     if (!table_.Settle(ball, hold)) return std::nullopt;
     by = Change(ball, hold, {0.0, 0.0, 0.0, pace});
-    return Arc{ball.centre,        ball.CentreBy(by),     -ball.at[1].normal,
-               -ball.at[0].normal, -ball.NormalBy(1, by), -ball.NormalBy(0, by)};
+    return Arc{ball.centre,           ball.CentreBy(by),     -ball.at[1].normal, -ball.at[0].normal,
+               -ball.NormalBy(1, by), -ball.NormalBy(0, by), ball.radius,        ball.RadiusBy(by)};
   }
 
  private:
@@ -763,7 +812,7 @@ class Turning {
     const Vec3 from = ball_.at[hull_].normal;
     const Vec3 normal = std::cos(angle) * from + std::sin(angle) * aside_;
     const Vec3 by = (1.0 / ball_.radius) * (std::cos(angle) * aside_ - std::sin(angle) * from);
-    Arc arc{ball_.centre, {}, -ball_.at[1].normal, -ball_.at[0].normal, {}, {}};
+    Arc arc{ball_.centre, {}, -ball_.at[1].normal, -ball_.at[0].normal, {}, {}, ball_.radius, 0.0};
     (hull_ == 1 ? arc.second : arc.first) = -normal;
     (hull_ == 1 ? arc.second_by : arc.first_by) = -by;
     return arc;
@@ -778,7 +827,7 @@ class Turning {
 
 // The line that a ball leaves between the two places that it touches, from the second hull to the
 // first.
-Section LineOf(const std::optional<Arc>& arc, double radius) {
+Section LineOf(const std::optional<Arc>& arc) {
   constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
   const Vec3 none{kNone, kNone, kNone};
   if (!arc) {
@@ -787,20 +836,21 @@ Section LineOf(const std::optional<Arc>& arc, double radius) {
   const Vec3 a = arc->second, b = arc->first, a_by = arc->second_by, b_by = arc->first_by;
   const double cosine = Dot(a, b), sine = Length(Cross(a, b)), angle = std::atan2(sine, cosine);
   const double angle_by = -(Dot(a_by, b) + Dot(a, b_by)) / sine;
-  return [=, centre = arc->centre, centre_by = arc->centre_by](std::size_t, double u) {
+  return [=, centre = arc->centre, centre_by = arc->centre_by, radius = arc->radius,
+          grows = arc->radius_by / arc->radius](std::size_t, double u) {
     const double before = (1.0 - u) * angle, after = u * angle;
     const double per = radius / sine;
     const Vec3 out = per * (std::sin(before) * a + std::sin(after) * b);
     const Vec3 along = (per * angle) * (std::cos(after) * b - std::cos(before) * a);
     const Vec3 moved =
         per * (std::sin(before) * a_by + std::sin(after) * b_by +
-               angle_by * (((1.0 - u) * std::cos(before)) * a + (u * std::cos(after)) * b)) -
-        (angle_by * cosine / sine) * out;
+               angle_by * (((1.0 - u) * std::cos(before)) * a + (u * std::cos(after)) * b)) +
+        (grows - angle_by * cosine / sine) * out;
     return SurfacePoint{centre + out, along, centre_by + moved, none, none, none};
   };
 }
 
-Result<Rolled> Leave(const Table& table, const Trip& trip, double radius, const std::string& id) {
+Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id) {
   Rolled rounding;
   std::vector<std::function<std::optional<Arc>(double)>> ways;
   std::vector<Band> bands;
@@ -820,8 +870,8 @@ Result<Rolled> Leave(const Table& table, const Trip& trip, double radius, const 
   }
   if (ways.empty()) return kTooLarge;
   auto surfaces = FitPatches(
-      {{0.0, 1.0}}, bands,
-      [&](std::size_t band, double v) { return LineOf(ways[band](v), radius); }, table.tolerance());
+      {{0.0, 1.0}}, bands, [&](std::size_t band, double v) { return LineOf(ways[band](v)); },
+      table.tolerance());
   if (!surfaces) return kTooLarge;
 
   // It ends where it starts.
@@ -848,6 +898,23 @@ Result<Rolled> Leave(const Table& table, const Trip& trip, double radius, const 
 }
 
 }  // namespace
+
+BallSize SizeAt(double radius, std::span<const Narrowing> narrowings, Vec3 centre) {
+  BallSize size{radius, {}};
+  for (const Narrowing& near : narrowings) {
+    const Vec3 way = centre - near.place;
+    const double far = Length(way);
+    if (!(far < near.reach)) continue;
+    // It gets to all of its radius without a jump in how the line of it bends: 1 - (1 - s)^3.
+    const double least = near.least / radius, left = 1.0 - far / near.reach;
+    const double share = 1.0 - (1.0 - least) * left * left * left;
+    const double share_by = 3.0 * (1.0 - least) * left * left / near.reach;
+    size.by = share * size.by;
+    if (far > 0.0) size.by += (size.radius * share_by / far) * way;
+    size.radius *= share;
+  }
+  return size;
+}
 
 Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<const Hull> second,
                             double tolerance) {
@@ -886,7 +953,7 @@ Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<c
     trips.push_back(std::move(trip));
   }
   for (const Trip& trip : trips) {
-    Seam seam{{}, !trip.stopped};
+    Seam seam{{}, {}, !trip.stopped};
     std::vector<Start> starts;
     for (const Stretch& stretch : trip.stretches) {
       const Ball* last = nullptr;
@@ -899,6 +966,7 @@ Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<c
         last = &ball;
         if (!seam.places.empty() && Length(ball.centre - seam.places.back()) <= kOnePlace) continue;
         seam.places.push_back(ball.centre);
+        seam.outs.push_back({ball.at[0].normal, ball.at[1].normal});
       }
     }
     meeting.seams_.push_back(std::move(seam));
@@ -907,13 +975,25 @@ Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<c
   return meeting;
 }
 
-Result<std::vector<Rolled>> Meeting::Round(double radius, double tolerance,
-                                           const std::string& id) const {
-  if (!(radius > 0.0)) return Error{"There is no such radius"};
-  const Table table(hulls_, tolerance);
-  std::vector<Trip> trips;
+Result<std::vector<Rolled>> Meeting::Round(
+    double radius, double tolerance, const std::string& id,
+    std::span<const std::vector<Narrowing>> narrowings) const {
+  if (!(radius > 0.0)) return kNoRadius;
+  if (!narrowings.empty() && narrowings.size() != seams_.size()) {
+    return Error{"There are narrowings of other seams"};
+  }
+  std::vector<Table> tables;
+  std::vector<std::pair<std::size_t, Trip>> trips;
   for (std::size_t s = 0; s < seams_.size(); ++s) {
     if (!seams_[s].closed) return kOpen;
+    std::span<const Narrowing> near;
+    if (!narrowings.empty()) near = narrowings[s];
+    for (const Narrowing& narrowing : near) {
+      if (!(narrowing.least > 0.0 && narrowing.least <= radius)) return kNoRadius;
+      // One that grew by more than it moves could have several sizes where it is.
+      if (!(3.0 * (radius - narrowing.least) < narrowing.reach)) return kTooSudden;
+    }
+    const Table& table = tables.emplace_back(hulls_, tolerance, radius, near);
     // From the middle on, and then between those that were tried: beside an edge or where the hulls
     // bend a ball may not find its way.
     const std::vector<Start>& starts = starts_[s];
@@ -924,22 +1004,22 @@ Result<std::vector<Rolled>> Meeting::Round(double radius, double tolerance,
         for (int n : {0, 1}) small.touch[n].surface = starts[i - 1].surface[n];
         for (int k = 0; k < 4; ++k) small.Number(k) = starts[i - 1].numbers[k];
         table.Look(small);
-        if (table.Settle(small, Across(small, small.Way()))) ball = Grown(table, small, radius);
+        if (table.Settle(small, Across(small, small.Way()))) ball = Grown(table, small);
       }
     }
     if (!ball) return kTooLarge;
-    if (std::any_of(trips.begin(), trips.end(), [&](const Trip& trip) {
-          return Passes(trip, ball->centre, 2.0 * tolerance);
+    if (std::any_of(trips.begin(), trips.end(), [&](const auto& trip) {
+          return Passes(trip.second, ball->centre, 2.0 * tolerance);
         })) {
       continue;
     }
     Trip trip = Follow(table, *ball, 1.0);
     if (trip.stopped) return *trip.stopped;
-    trips.push_back(std::move(trip));
+    trips.emplace_back(s, std::move(trip));
   }
   std::vector<Rolled> roundings;
-  for (const Trip& trip : trips) {
-    auto rounding = Leave(table, trip, radius, id + "/" + std::to_string(roundings.size() + 1));
+  for (const auto& [s, trip] : trips) {
+    auto rounding = Leave(tables[s], trip, id + "/" + std::to_string(roundings.size() + 1));
     if (!rounding) return rounding.error();
     roundings.push_back(*std::move(rounding));
   }
