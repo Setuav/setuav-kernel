@@ -124,6 +124,35 @@ std::pair<Touch, int> OnSurface(const Hull& hull, const Rim& rim) {
 
 bool IsFirst(const std::array<double, 2>& room, double at) { return at - room[0] < room[1] - at; }
 
+// The steps by `u` and `v` that lead along `way` on a surface.
+std::array<double, 2> StepsAlong(const FacePoint& at, Vec3 way) {
+  const Vec3 &u = at.place_by[0], &v = at.place_by[1];
+  const double uu = Dot(u, u), uv = Dot(u, v), vv = Dot(v, v), per = 1.0 / (uu * vv - uv * uv);
+  return {per * (vv * Dot(way, u) - uv * Dot(way, v)), per * (uu * Dot(way, v) - uv * Dot(way, u))};
+}
+
+// How a surface bends along a `way` of length 1 on it: above 0 towards its normal.
+double BendAlong(const FacePoint& at, Vec3 way) {
+  const auto [u, v] = StepsAlong(at, way);
+  return -Dot(u * at.normal_by[0] + v * at.normal_by[1], way);
+}
+
+// The same for a hull where it is touched. On a sharp edge it goes over from what the one surface
+// has to what the other one has, as the ball turns.
+double BendAt(const Hull& hull, const Touch& touch, const Contact& contact, Vec3 way) {
+  if (!touch.OnEdge()) return BendAlong(contact, way);
+  const Vec3 edge = Unit(contact.place_by[0]);
+  const double along = Dot(way, edge), aside = Dot(way, Cross(contact.normal, edge));
+  double bends[2];
+  for (int n : {0, 1}) {
+    const Rim rim = n == 0 ? Rim{touch.surface, touch.side, touch.at[0]} : touch.beyond;
+    const Touch on = OnSurface(hull, rim).first;
+    const FacePoint face = AtFace(hull.surface(on.surface), on.at[0], on.at[1]);
+    bends[n] = BendAlong(face, along * edge + aside * Cross(face.normal, edge));
+  }
+  return bends[0] + touch.at[1] * (bends[1] - bends[0]);
+}
+
 // ---- The ball
 
 using Four = std::array<double, 4>;
@@ -183,9 +212,6 @@ struct Ball {
     return at[k / 2].place_by[k % 2] + radius * at[k / 2].normal_by[k % 2];
   }
   double RadiusBy(int k) const { return Dot(radius_by, OwnBy(k)); }
-  double RadiusBy(const Four& by) const {
-    return by[0] * RadiusBy(0) + by[1] * RadiusBy(1) + by[2] * RadiusBy(2) + by[3] * RadiusBy(3);
-  }
   Vec3 Out() const { return 0.5 * (at[0].normal + at[1].normal); }
   // How far the first hull has its centre from where the second one has it, by a number.
   Vec3 ApartBy(int k) const {
@@ -197,9 +223,6 @@ struct Ball {
   }
   Vec3 PlaceBy(int n, const Four& by) const {
     return by[2 * n] * at[n].place_by[0] + by[2 * n + 1] * at[n].place_by[1];
-  }
-  Vec3 NormalBy(int n, const Four& by) const {
-    return by[2 * n] * at[n].normal_by[0] + by[2 * n + 1] * at[n].normal_by[1];
   }
   // The way along the seam.
   Vec3 Way() const { return Unit(Cross(at[0].normal, at[1].normal)); }
@@ -410,10 +433,9 @@ bool Table::Slip(Ball& ball, int k) const {
   if (!(std::abs(TurnOver(hull, rim, *beyond).angle) * ball.radius <= tolerance_)) return false;
   touch = OnSurface(hull, *beyond).first;
   const FacePoint at = AtFace(hull.surface(touch.surface), touch.at[0], touch.at[1]);
-  const Vec3 &u = at.place_by[0], &v = at.place_by[1];
-  const double uu = Dot(u, u), uv = Dot(u, v), vv = Dot(v, v), per = 1.0 / (uu * vv - uv * uv);
-  touch.at[0] += per * (vv * Dot(left, u) - uv * Dot(left, v));
-  touch.at[1] += per * (uu * Dot(left, v) - uv * Dot(left, u));
+  const auto [u, v] = StepsAlong(at, left);
+  touch.at[0] += u;
+  touch.at[1] += v;
   Look(ball);
   return IsFinite(ball.centre);
 }
@@ -723,14 +745,23 @@ std::optional<Ball> Grown(const Table& table, Ball ball) {
 
 // ---- What it leaves
 
-// Where a ball is, the ways from there to the places where it touches the second hull and the first
-// one, of length 1, and how all of these move; and how large it is.
-struct Arc {
-  Vec3 centre, centre_by, second, first, second_by, first_by;
-  double radius, radius_by;
+// Where a ball touches both hulls, the normals there, and how each hull bends on the way to the
+// other place, above 0 towards its normal.
+struct Reach {
+  double radius;
+  Vec3 place[2], normal[2];
+  double bend[2];
+
+  double angle() const {
+    return std::atan2(Length(Cross(normal[0], normal[1])), Dot(normal[0], normal[1]));
+  }
+  // Around on the ball.
+  double length() const { return radius * angle(); }
+  // The way from there to the other place, square to the normal.
+  Vec3 Leaving(int n) const { return Unit(Dot(normal[0], normal[1]) * normal[n] - normal[1 - n]); }
 };
 
-// Balls all along a stretch.
+// The lines that balls leave all along a stretch.
 class Way {
  public:
   Way(const Table& table, const std::vector<Ball>& balls) : table_(table), balls_(balls) {
@@ -752,7 +783,21 @@ class Way {
 
   double length() const { return at_.back(); }
 
-  std::optional<Arc> At(double at) const {
+  std::optional<Reach> At(double at) const {
+    const auto ball = BallAt(at);
+    if (!ball) return std::nullopt;
+    Reach reach{ball->radius,
+                {ball->at[0].place, ball->at[1].place},
+                {ball->at[0].normal, ball->at[1].normal},
+                {}};
+    for (int n : {0, 1}) {
+      reach.bend[n] = BendAt(table_.hull(n), ball->touch[n], ball->at[n], reach.Leaving(n));
+    }
+    return reach;
+  }
+
+ private:
+  std::optional<Ball> BallAt(double at) const {
     const auto after = std::upper_bound(at_.begin() + 1, at_.end() - 1, at);
     const std::size_t i = static_cast<std::size_t>(after - at_.begin()) - 1;
     const double length = at_[i + 1] - at_[i], s = (at - at_[i]) / length;
@@ -771,20 +816,15 @@ class Way {
     // It stays square to how it moves, all three places of it together.
     Hold hold;
     const Vec3 centre = ball.CentreBy(by), places[] = {ball.PlaceBy(0, by), ball.PlaceBy(1, by)};
-    double pace = 0.0;
     for (int k = 0; k < 4; ++k) {
       hold.by[k] =
           Dot(ball.CentreBy(k), centre) + Dot(ball.at[k / 2].place_by[k % 2], places[k / 2]);
       hold.at[k] = ball.Number(k);
-      pace += hold.by[k] * by[k];
     }
     if (!table_.Settle(ball, hold)) return std::nullopt;
-    by = Change(ball, hold, {0.0, 0.0, 0.0, pace});
-    return Arc{ball.centre,           ball.CentreBy(by),     -ball.at[1].normal, -ball.at[0].normal,
-               -ball.NormalBy(1, by), -ball.NormalBy(0, by), ball.radius,        ball.RadiusBy(by)};
+    return ball;
   }
 
- private:
   static double Length(Vec3 a, Vec3 b, Vec3 c) {
     return std::hypot(core::Length(a), core::Length(b), core::Length(c));
   }
@@ -798,97 +838,210 @@ class Way {
 // The same for a ball that turns on the spot between two places of a hull.
 class Turning {
  public:
-  explicit Turning(const Stretch& stretch) : ball_(stretch.balls[0]), hull_(*stretch.turns) {
-    const Vec3 from = ball_.at[hull_].normal, to = stretch.balls[1].at[hull_].normal;
+  Turning(const Table& table, const Stretch& stretch)
+      : table_(table), balls_(stretch.balls), hull_(*stretch.turns) {
+    const Vec3 from = balls_[0].at[hull_].normal, to = balls_[1].at[hull_].normal;
     const Vec3 across = Cross(from, to);
     angle_ = std::atan2(Length(across), Dot(from, to));
     aside_ = Unit(Cross(across, from));
   }
 
-  double length() const { return ball_.radius * angle_; }
+  double length() const { return balls_[0].radius * angle_; }
 
-  Arc At(double at) const {
-    const double angle = at / ball_.radius;
-    const Vec3 from = ball_.at[hull_].normal;
-    const Vec3 normal = std::cos(angle) * from + std::sin(angle) * aside_;
-    const Vec3 by = (1.0 / ball_.radius) * (std::cos(angle) * aside_ - std::sin(angle) * from);
-    Arc arc{ball_.centre, {}, -ball_.at[1].normal, -ball_.at[0].normal, {}, {}, ball_.radius, 0.0};
-    (hull_ == 1 ? arc.second : arc.first) = -normal;
-    (hull_ == 1 ? arc.second_by : arc.first_by) = -by;
-    return arc;
+  std::optional<Reach> At(double at) const {
+    const Ball& ball = balls_[0];
+    const int other = 1 - hull_;
+    const double angle = at / ball.radius;
+    Reach reach{ball.radius,
+                {ball.at[0].place, ball.at[1].place},
+                {ball.at[0].normal, ball.at[1].normal},
+                {}};
+    // Between the two places it goes over from how the hull bends at the one to that at the other.
+    double bends[2];
+    for (int n : {0, 1}) {
+      reach.normal[hull_] = balls_[n].at[hull_].normal;
+      bends[n] = BendAt(table_.hull(hull_), balls_[n].touch[hull_], balls_[n].at[hull_],
+                        reach.Leaving(hull_));
+    }
+    reach.bend[hull_] = bends[0] + angle / angle_ * (bends[1] - bends[0]);
+    const Vec3 normal = std::cos(angle) * ball.at[hull_].normal + std::sin(angle) * aside_;
+    reach.normal[hull_] = normal;
+    reach.place[hull_] = ball.centre - ball.radius * normal;
+    reach.bend[other] =
+        BendAt(table_.hull(other), ball.touch[other], ball.at[other], reach.Leaving(other));
+    return reach;
   }
 
  private:
-  const Ball& ball_;
+  const Table& table_;
+  const std::vector<Ball>& balls_;
   int hull_;
   double angle_;
   Vec3 aside_;
 };
 
-// The line that a ball leaves between the two places that it touches, from the second hull to the
-// first.
-Section LineOf(const std::optional<Arc>& arc) {
-  constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
-  const Vec3 none{kNone, kNone, kNone};
-  if (!arc) {
-    return [none](std::size_t, double) { return SurfacePoint{none, none, none, none, none, none}; };
+// The line across a rounding, from the second hull to the first one, as a Bézier curve.
+using Line = std::array<Vec3, 6>;
+
+// The lines all the way around, in bands one behind the other.
+class Loop {
+ public:
+  template <class Path>
+  void Add(Path path) {
+    const double length = path.length();
+    bands_.push_back(
+        {length_, length, [path = std::move(path)](double at) { return path.At(at); }});
+    length_ += length;
   }
-  const Vec3 a = arc->second, b = arc->first, a_by = arc->second_by, b_by = arc->first_by;
-  const double cosine = Dot(a, b), sine = Length(Cross(a, b)), angle = std::atan2(sine, cosine);
-  const double angle_by = -(Dot(a_by, b) + Dot(a, b_by)) / sine;
-  return [=, centre = arc->centre, centre_by = arc->centre_by, radius = arc->radius,
-          grows = arc->radius_by / arc->radius](std::size_t, double u) {
-    const double before = (1.0 - u) * angle, after = u * angle;
-    const double per = radius / sine;
-    const Vec3 out = per * (std::sin(before) * a + std::sin(after) * b);
-    const Vec3 along = (per * angle) * (std::cos(after) * b - std::cos(before) * a);
-    const Vec3 moved =
-        per * (std::sin(before) * a_by + std::sin(after) * b_by +
-               angle_by * (((1.0 - u) * std::cos(before)) * a + (u * std::cos(after)) * b)) +
-        (grows - angle_by * cosine / sine) * out;
-    return SurfacePoint{centre + out, along, centre_by + moved, none, none, none};
+
+  std::size_t size() const { return bands_.size(); }
+
+  // Looks how the hulls bend all the way around, at places an eighth of the width of the rounding
+  // apart: the weights with which they count in a mean add up to the same within 1e-4 then,
+  // wherever that is taken.
+  bool Survey() {
+    for (const Band& band : bands_) {
+      auto here = band.at(0.0);
+      for (double at = 0.0; here && at < band.length;) {
+        const double step = std::min(0.125 * here->length(), band.length - at);
+        if (!(at + step > at)) return false;
+        const double middle = at + 0.5 * step;
+        here = band.at(middle);
+        if (!here) break;
+        // One that bends away more than the ball does is followed as far as that.
+        const double least = -1.0 / here->radius;
+        const auto [first, second] = here->bend;
+        bends_.push_back(
+            {band.start + middle, step, {std::max(first, least), std::max(second, least)}});
+        at += step;
+      }
+      if (!here) return false;
+    }
+    return true;
+  }
+
+  // The surface of a band.
+  Result<Surface> Fitted(std::size_t n, double tolerance) const {
+    const Band& band = bands_[n];
+    constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+    const auto rows = [&](double at, std::span<Moving> all) {
+      const auto line = At(band, at);
+      const auto by = at == 0.0 || at == band.length ? PaceAt(band, at) : std::nullopt;
+      const Vec3 none{kNone, kNone, kNone};
+      for (std::size_t i = 0; i < all.size(); ++i) {
+        all[i] = {line ? (*line)[i] : none, by ? (*by)[i] : none};
+      }
+    };
+    const auto curves = FitTogether(rows, std::vector<double>(6, tolerance), {0.0, band.length});
+    if (!curves) return curves.error();
+    std::vector<Vec3> points;
+    for (std::size_t j = 0; j < curves->front().points().size(); ++j) {
+      for (const Curve& curve : *curves) points.push_back(curve.points()[j]);
+    }
+    const auto across = Basis::Make(5, {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1});
+    if (!across) return across.error();
+    return Surface::Make(*across, curves->front().basis(), std::move(points));
+  }
+
+ private:
+  struct Band {
+    double start, length;
+    std::function<std::optional<Reach>(double)> at;
   };
-}
+  // How both hulls bend at a place of the loop, which stands for a `step` of it.
+  struct Bend {
+    double at, step, of[2];
+  };
+
+  // The line at a place of a band. It leaves both hulls as they bend, at the pace at which it would
+  // go around on the ball. What counts is how they bend in the mean as far to both sides as it is
+  // long: so it has no jump where they do. The weight has two derivatives without one.
+  std::optional<Line> At(const Band& band, double at) const {
+    const auto reach = band.at(at);
+    if (!reach) return std::nullopt;
+    const double length = reach->length(), wide = std::min(length, 0.5 * length_);
+    double sum = 0.0, bends[2] = {};
+    const auto count = [&](double middle) {
+      auto bend = std::lower_bound(bends_.begin(), bends_.end(), middle - wide,
+                                   [](const Bend& b, double least) { return b.at < least; });
+      for (; bend != bends_.end() && bend->at < middle + wide; ++bend) {
+        const double far = (bend->at - middle) / wide, left = 1.0 - far * far;
+        const double weight = bend->step * left * left * left;
+        sum += weight;
+        for (int n : {0, 1}) bends[n] += weight * bend->of[n];
+      }
+    };
+    for (double turn : {-length_, 0.0, length_}) count(band.start + at + turn);
+    Line line;
+    for (int n : {0, 1}) {
+      const Vec3 way = length * reach->Leaving(n);
+      const Vec3 turning = (length * length * bends[n] / sum) * reach->normal[n];
+      const auto from = [&](int i) -> Vec3& { return line[n == 1 ? i : 5 - i]; };
+      // Its place there, and its first and second derivative.
+      from(0) = reach->place[n];
+      from(1) = reach->place[n] + 0.2 * way;
+      from(2) = reach->place[n] + 0.4 * way + 0.05 * turning;
+    }
+    return line;
+  }
+
+  // How the line changes along a band at one of its ends, from three places there. The step is the
+  // one that leaves the least error (Press et al., Numerical Recipes, 3rd edition, 5.7).
+  std::optional<Line> PaceAt(const Band& band, double at) const {
+    const double step =
+        (at > 0.0 ? -1.0 : 1.0) * band.length * std::cbrt(std::numeric_limits<double>::epsilon());
+    const auto here = At(band, at), next = At(band, at + step), third = At(band, at + 2.0 * step);
+    if (!here || !next || !third) return std::nullopt;
+    Line by;
+    for (int i = 0; i < 6; ++i) {
+      by[i] = (0.5 / step) * (4.0 * (*next)[i] - 3.0 * (*here)[i] - (*third)[i]);
+    }
+    return by;
+  }
+
+  std::vector<Band> bands_;
+  double length_ = 0.0;
+  std::vector<Bend> bends_;  // In their order.
+};
 
 Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id) {
   Rolled rounding;
-  std::vector<std::function<std::optional<Arc>(double)>> ways;
-  std::vector<Band> bands;
-  const auto add = [&](auto way, std::array<bool, 2> turns) {
-    if (!(way.length() > kOnePlace)) return;
-    bands.push_back({{0.0, way.length()}});
+  Loop loop;
+  const auto add = [&](auto path, std::array<bool, 2> turns) {
+    if (!(path.length() > kOnePlace)) return;
     rounding.turns.push_back(turns);
-    ways.push_back([way = std::move(way)](double at) { return std::optional<Arc>(way.At(at)); });
+    loop.Add(std::move(path));
   };
   for (const Stretch& stretch : trip.stretches) {
     const std::vector<Ball>& balls = stretch.balls;
     if (stretch.turns) {
-      add(Turning(stretch), {false, false});
+      add(Turning(table, stretch), {false, false});
     } else if (balls.size() > 1) {
       add(Way(table, balls), {balls[0].touch[1].OnEdge(), balls[0].touch[0].OnEdge()});
     }
   }
-  if (ways.empty()) return kTooLarge;
-  auto surfaces = FitPatches(
-      {{0.0, 1.0}}, bands, [&](std::size_t band, double v) { return LineOf(ways[band](v)); },
-      table.tolerance());
-  if (!surfaces) return kTooLarge;
-
-  // It ends where it starts.
-  const Surface& first = surfaces->front();
-  Surface& last = (*surfaces).back();
-  std::vector<Vec3> points = last.points();
-  const auto count = static_cast<std::ptrdiff_t>(last.u().size());
-  std::copy_n(first.points().begin(), count, points.end() - count);
-  auto closing = Surface::Make(last.u(), last.v(), std::move(points));
-  if (!closing) return closing.error();
-  last = *std::move(closing);
+  if (loop.size() == 0 || !loop.Survey()) return kTooLarge;
+  std::vector<Surface> surfaces;
+  for (std::size_t n = 0; n < loop.size(); ++n) {
+    const auto fitted = loop.Fitted(n, table.tolerance());
+    if (!fitted) return kTooLarge;
+    surfaces.push_back(*fitted);
+  }
+  // Each one starts where the one before it ends, to the last digit.
+  for (std::size_t n = 0; n < surfaces.size(); ++n) {
+    const std::vector<Vec3>& next = surfaces[(n + 1) % surfaces.size()].points();
+    std::vector<Vec3> points = surfaces[n].points();
+    std::copy_n(next.begin(), 6, points.end() - 6);
+    auto closing = Surface::Make(surfaces[n].u(), surfaces[n].v(), std::move(points));
+    if (!closing) return closing.error();
+    surfaces[n] = *std::move(closing);
+  }
 
   Part& part = rounding.part;
   part.id = id;
   part.ends = {End::kJoined, End::kJoined};
-  for (std::size_t n = 0; n < surfaces->size(); ++n) {
-    part.patches.push_back({id + "/skin/" + std::to_string(n), std::move((*surfaces)[n])});
+  for (std::size_t n = 0; n < surfaces.size(); ++n) {
+    part.patches.push_back({id + "/skin/" + std::to_string(n), std::move(surfaces[n])});
   }
   for (std::size_t n = 0; n < part.patches.size(); ++n) {
     const Patch& next = part.patches[(n + 1) % part.patches.size()];

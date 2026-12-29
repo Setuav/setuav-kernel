@@ -1,5 +1,5 @@
 #pragma once
-// Where two hulls meet, and the rounding that a ball leaves which rolls along there.
+// Where two hulls meet, and the rounding of that along which a ball rolls.
 #include <array>
 #include <memory>
 #include <span>
@@ -20,9 +20,12 @@ struct Seam {
   bool closed = false;
 };
 
-// The surface that a ball leaves on its way around between two hulls: one patch behind the other,
-// as the part `id`; its component, kind and matrix are left to the caller. `u` runs over it from
-// the second hull to the first one, `v` along it.
+// The rounding between two hulls: one patch behind the other, as the part `id`; its component, kind
+// and matrix are left to the caller. `u` runs over it from the second hull to the first one, `v`
+// along it. It starts and ends where a ball on its way around touches them, and leaves both as they
+// bend there, in the mean over as far to both sides as it is wide. So it lies a little farther in
+// than the ball, by 6 % of the radius between two planes that stand square to each other. A hull
+// that bends away more than the ball does is followed as far as that.
 struct Rolled {
   Part part;
   // Whether, along the first and along the last `u` of each patch, the ball does not touch a

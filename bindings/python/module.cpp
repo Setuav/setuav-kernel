@@ -480,8 +480,9 @@ void BindRolling(nb::module_& m) {
                         "with its centre there.")
       .def(nb::init<Vec3, double, double>(), "place"_a, "least"_a, "reach"_a);
   nb::class_<Rolled>(m, "Rolled",
-                     "The surface that a ball leaves which rolls along a seam: its `u` runs over "
-                     "it from the second hull to the first one, its `v` along it.")
+                     "The rounding along a seam, between the places where a ball that rolls there "
+                     "touches both hulls. It leaves them as they bend. Its `u` runs from the "
+                     "second hull to the first one, its `v` along the seam.")
       .def_ro("part", &Rolled::part)
       .def_ro("turns", &Rolled::turns,
               "Whether, along the first and along the last `u` of each patch, the ball turns "
@@ -516,9 +517,8 @@ void BindRolling(nb::module_& m) {
           },
           "id"_a, "component"_a, "radius"_a, nb::kw_only(), "tolerance"_a,
           "narrowings"_a = std::vector<std::vector<Narrowing>>{},
-          "What a ball leaves that rolls along each seam, outside of both hulls. It is smaller "
-          "near "
-          "the narrowings, a list for each seam or none at all.");
+          "The rounding along each seam, as wide as a ball that rolls there outside of both "
+          "hulls. The ball is smaller near the narrowings, a list for each seam or none at all.");
 }
 
 void BindAirframe(nb::module_& m) {
