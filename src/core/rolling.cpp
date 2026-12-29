@@ -9,6 +9,7 @@
 #include <tuple>
 #include <utility>
 
+#include "fill.h"
 #include "setuav/core/fit.h"
 
 namespace setuav::core {
@@ -909,10 +910,10 @@ using Line = std::array<Vec3, 6>;
 class Loop {
  public:
   template <class Path>
-  void Add(Path path) {
+  void Add(Path path, bool on_faces) {
     const double length = path.length();
     bands_.push_back(
-        {length_, length, [path = std::move(path)](double at) { return path.At(at); }});
+        {length_, length, on_faces, [path = std::move(path)](double at) { return path.At(at); }});
     length_ += length;
   }
 
@@ -921,11 +922,6 @@ class Loop {
   // Looks how the hulls bend all the way around, at places an eighth of the width of the rounding
   // apart: the weights with which they count in a mean add up to the same within 1e-4 then,
   // wherever that is taken.
-  //
-  // Where the ball all but stops to turn, as around a sharp nose, its lines crowd together, and any
-  // that lay farther in would run over each other. So they follow the hulls only by the share that
-  // its slowest place has there of the pace of the fastest one within the width of the rounding,
-  // and for the rest the ball. While it turns evenly, that is all of it.
   bool Survey() {
     std::vector<Pace> paces;
     for (const Band& band : bands_) {
@@ -946,21 +942,91 @@ class Loop {
       }
       if (!here) return false;
     }
-    const std::vector<Bend> hulls = bends_;
-    for (std::size_t i = 0; i < hulls.size(); ++i) {
+    nearer_ = bends_;
+    for (std::size_t i = 0; i < bends_.size(); ++i) {
       double slowest = kEndless, fastest = 0.0;
-      Around(hulls, hulls[i].at, paces[i].wide, [&](std::size_t near, double) {
+      Around(bends_[i].at, paces[i].wide, [&](std::size_t near, double) {
         slowest = std::min(slowest, paces[near].pace);
         fastest = std::max(fastest, paces[near].pace);
       });
       const double share = fastest > 0.0 ? slowest / fastest : 0.0;
-      for (double& bend : bends_[i].of) bend = paces[i].own + share * (bend - paces[i].own);
+      for (double& bend : nearer_[i].of) bend = paces[i].own + share * (bend - paces[i].own);
+      // More of the way is lost to the turn there than is left of it.
+      if (!(paces[i].pace < 0.5 * fastest)) continue;
+      const double from = bends_[i].at - paces[i].wide, to = bends_[i].at + paces[i].wide;
+      if (!crowds_.empty() && from <= crowds_.back().to) {
+        crowds_.back().to = to;
+      } else {
+        crowds_.push_back({from, to});
+      }
     }
     return true;
   }
 
-  // The surface of a band.
-  Result<Surface> Fitted(std::size_t n, double tolerance) const {
+  // A surface of the rounding, and the band in which it starts.
+  struct Piece {
+    Surface surface;
+    std::size_t band;
+    bool crowded;
+  };
+
+  // The surfaces all the way around. Where the ball all but stops to turn its lines crowd together,
+  // and those that lie farther in than it does run over each other: there one of its own fills the
+  // gap, over all bands that it takes, and leaves the hulls and the lines beside it as these do.
+  // Beside a jump in how a hull bends there may be none that is smooth. `nearer`, the lines instead
+  // follow the hulls only by the share that the slowest place of the ball has of the pace of the
+  // fastest one within the width of the rounding, and for the rest the ball.
+  Result<std::vector<Piece>> Fitted(double tolerance, bool nearer) {
+    if (nearer) {
+      bends_ = nearer_;
+      crowds_.clear();
+    }
+    std::vector<Piece> pieces;
+    for (std::size_t n = 0; n < bands_.size(); ++n) {
+      if (auto error = Fit(n, tolerance, pieces)) return *error;
+    }
+    const auto goes_on = [&](std::size_t i) {
+      return pieces[i].crowded && pieces[(i + pieces.size() - 1) % pieces.size()].crowded;
+    };
+    std::size_t start = 0;
+    while (start < pieces.size() && goes_on(start)) ++start;
+    std::rotate(pieces.begin(), pieces.begin() + (start % pieces.size()), pieces.end());
+    std::vector<Piece> joined;
+    for (const Piece& piece : pieces) {
+      if (!joined.empty() && piece.crowded && joined.back().crowded) {
+        auto both = Joined(joined.back().surface, piece.surface);
+        if (!both) return both.error();
+        joined.back().surface = *std::move(both);
+      } else {
+        joined.push_back(piece);
+      }
+    }
+    for (Piece& piece : joined) {
+      if (!piece.crowded) continue;
+      auto filled = Filled(piece.surface, tolerance);
+      if (!filled) return filled.error();
+      piece.surface = *std::move(filled);
+    }
+    return joined;
+  }
+
+ private:
+  // Two strips one behind the other as one.
+  static Result<Surface> Joined(const Surface& first, const Surface& second) {
+    const Basis &from = first.v(), &to = second.v();
+    std::vector<double> knots(from.knots().begin(), from.knots().end() - 1);
+    for (auto knot = to.knots().begin() + to.degree() + 1; knot != to.knots().end(); ++knot) {
+      knots.push_back(from.last() + (*knot - to.first()));
+    }
+    auto along = Basis::Make(from.degree(), std::move(knots));
+    if (!along) return along.error();
+    std::vector<Vec3> points = first.points();
+    points.insert(points.end(), second.points().begin() + second.u().size(), second.points().end());
+    return Surface::Make(first.u(), *std::move(along), std::move(points));
+  }
+
+  // Adds the strips of a band, those where the ball all but stops on their own.
+  std::optional<Error> Fit(std::size_t n, double tolerance, std::vector<Piece>& pieces) const {
     const Band& band = bands_[n];
     constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
     const auto rows = [&](double at, std::span<Moving> all) {
@@ -971,7 +1037,21 @@ class Loop {
         all[i] = {line ? (*line)[i] : none, by ? (*by)[i] : none};
       }
     };
-    const auto curves = FitTogether(rows, std::vector<double>(6, tolerance), {0.0, band.length});
+    std::vector<double> breaks{0.0};
+    std::vector<bool> crowded;
+    const auto until = [&](double at, bool is) {
+      if (!(at > breaks.back())) return;
+      breaks.push_back(at);
+      crowded.push_back(is);
+    };
+    for (double around : {-length_, 0.0, length_}) {
+      for (const Crowd& crowd : crowds_) {
+        until(std::min(crowd.from + around - band.start, band.length), false);
+        until(std::min(crowd.to + around - band.start, band.length), band.on_faces);
+      }
+    }
+    until(band.length, false);
+    const auto curves = FitTogether(rows, std::vector<double>(6, tolerance), breaks);
     if (!curves) return curves.error();
     std::vector<Vec3> points;
     for (std::size_t j = 0; j < curves->front().points().size(); ++j) {
@@ -979,12 +1059,19 @@ class Loop {
     }
     const auto across = Basis::Make(5, {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1});
     if (!across) return across.error();
-    return Surface::Make(*across, curves->front().basis(), std::move(points));
+    const auto strip = Surface::Make(*across, curves->front().basis(), std::move(points));
+    if (!strip) return strip.error();
+    for (std::size_t i = 0; i < crowded.size(); ++i) {
+      auto surface = Between(*strip, breaks[i], breaks[i + 1]);
+      if (!surface) return surface.error();
+      pieces.push_back({*std::move(surface), n, crowded[i]});
+    }
+    return std::nullopt;
   }
 
- private:
   struct Band {
     double start, length;
+    bool on_faces;  // Whether the ball rolls along there and touches no sharp edge.
     std::function<std::optional<Reach>(double)> at;
   };
   // How both hulls bend at a place of the loop, which stands for a `step` of it.
@@ -995,17 +1082,22 @@ class Loop {
   struct Pace {
     double pace, own, wide;
   };
+  // Where the ball all but stops to turn, as around a sharp nose, and the width of the rounding to
+  // both sides of that.
+  struct Crowd {
+    double from, to;
+  };
 
   double WideAt(const Reach& reach) const { return std::min(reach.length(), 0.5 * length_); }
 
   // All bends less than `wide` from a place of the loop, by their number and how far they are.
   template <class Each>
-  void Around(const std::vector<Bend>& bends, double at, double wide, Each each) const {
+  void Around(double at, double wide, Each each) const {
     for (double middle : {at - length_, at, at + length_}) {
-      auto bend = std::lower_bound(bends.begin(), bends.end(), middle - wide,
+      auto bend = std::lower_bound(bends_.begin(), bends_.end(), middle - wide,
                                    [](const Bend& b, double least) { return b.at < least; });
-      for (; bend != bends.end() && bend->at < middle + wide; ++bend) {
-        each(static_cast<std::size_t>(bend - bends.begin()), bend->at - middle);
+      for (; bend != bends_.end() && bend->at < middle + wide; ++bend) {
+        each(static_cast<std::size_t>(bend - bends_.begin()), bend->at - middle);
       }
     }
   }
@@ -1018,7 +1110,7 @@ class Loop {
     if (!reach) return std::nullopt;
     const double length = reach->length(), wide = WideAt(*reach);
     double sum = 0.0, bends[2] = {};
-    Around(bends_, band.start + at, wide, [&](std::size_t i, double off) {
+    Around(band.start + at, wide, [&](std::size_t i, double off) {
       const double far = off / wide, left = 1.0 - far * far;
       const double weight = bends_[i].step * left * left * left;
       sum += weight;
@@ -1053,35 +1145,42 @@ class Loop {
 
   std::vector<Band> bands_;
   double length_ = 0.0;
-  std::vector<Bend> bends_;  // In their order.
+  std::vector<Bend> bends_;   // In their order.
+  std::vector<Bend> nearer_;  // The same nearer to the ball, where its lines crowd together.
+  std::vector<Crowd> crowds_;
 };
 
-Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id) {
+Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id, bool nearer) {
   Rolled rounding;
   Loop loop;
-  const auto add = [&](auto path, std::array<bool, 2> turns) {
+  std::vector<std::array<bool, 2>> all_turns;
+  const auto add = [&](auto path, std::array<bool, 2> turns, bool on_faces) {
     if (!(path.length() > kOnePlace)) return;
-    rounding.turns.push_back(turns);
-    loop.Add(std::move(path));
+    all_turns.push_back(turns);
+    loop.Add(std::move(path), on_faces);
   };
   for (const Stretch& stretch : trip.stretches) {
     const std::vector<Ball>& balls = stretch.balls;
     if (stretch.turns) {
-      add(Turning(table, stretch), {false, false});
+      add(Turning(table, stretch), {false, false}, false);
     } else if (balls.size() > 1) {
-      add(Way(table, balls), {balls[0].touch[1].OnEdge(), balls[0].touch[0].OnEdge()});
+      const std::array<bool, 2> turns{balls[0].touch[1].OnEdge(), balls[0].touch[0].OnEdge()};
+      add(Way(table, balls), turns, !turns[0] && !turns[1]);
     }
   }
   if (loop.size() == 0 || !loop.Survey()) return kTooLarge;
+  const auto fitted = loop.Fitted(table.tolerance(), nearer);
+  if (!fitted) return kTooLarge;
   std::vector<Surface> surfaces;
-  for (std::size_t n = 0; n < loop.size(); ++n) {
-    const auto fitted = loop.Fitted(n, table.tolerance());
-    if (!fitted) return kTooLarge;
-    surfaces.push_back(*fitted);
+  for (const Loop::Piece& piece : *fitted) {
+    surfaces.push_back(piece.surface);
+    rounding.turns.push_back(all_turns[piece.band]);
   }
   // Each one starts where the one before it ends, to the last digit.
   for (std::size_t n = 0; n < surfaces.size(); ++n) {
-    const std::vector<Vec3>& next = surfaces[(n + 1) % surfaces.size()].points();
+    const Surface& after = surfaces[(n + 1) % surfaces.size()];
+    if (after.u() != surfaces[n].u()) continue;
+    const std::vector<Vec3>& next = after.points();
     std::vector<Vec3> points = surfaces[n].points();
     std::copy_n(next.begin(), 6, points.end() - 6);
     auto closing = Surface::Make(surfaces[n].u(), surfaces[n].v(), std::move(points));
@@ -1222,13 +1321,19 @@ Result<std::vector<Rolled>> Meeting::Round(
     if (trip.stopped) return *trip.stopped;
     trips.emplace_back(s, std::move(trip));
   }
-  std::vector<Rolled> roundings;
-  for (const auto& [s, trip] : trips) {
-    auto rounding = Leave(tables[s], trip, id + "/" + std::to_string(roundings.size() + 1));
-    if (!rounding) return rounding.error();
-    roundings.push_back(*std::move(rounding));
-  }
-  return roundings;
+  // All in the same way: those on both sides of an aircraft are alike.
+  const auto leave = [&](bool nearer) -> Result<std::vector<Rolled>> {
+    std::vector<Rolled> roundings;
+    for (const auto& [s, trip] : trips) {
+      const std::string own = id + "/" + std::to_string(roundings.size() + 1);
+      auto rounding = Leave(tables[s], trip, own, nearer);
+      if (!rounding) return rounding.error();
+      roundings.push_back(*std::move(rounding));
+    }
+    return roundings;
+  };
+  auto roundings = leave(false);
+  return roundings ? std::move(roundings) : leave(true);
 }
 
 }  // namespace setuav::core

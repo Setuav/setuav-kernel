@@ -23,6 +23,7 @@ add_library(setuav-kernel-core STATIC
   src/core/cast.cpp
   src/core/contract.cpp
   src/core/curve.cpp
+  src/core/fill.cpp
   src/core/fit.cpp
   src/core/hull.cpp
   src/core/json.cpp
