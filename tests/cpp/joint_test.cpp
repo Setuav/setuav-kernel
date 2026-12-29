@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <memory>
@@ -79,5 +80,42 @@ TEST_CASE("A wing with a sharp trailing edge is rounded into a fuselage") {
     for (std::size_t i = 0; i < around; ++i) {
       CHECK(Near(rows->places[i], rows->places[(along - 1) * around + i], 2.0 * closing));
     }
+  }
+}
+
+TEST_CASE("A rounding keeps to its ball where that turns around a sharp nose") {
+  // A pod that narrows into the front of a swept wing.
+  const Airfoil sharp = *Airfoil::Naca("2407");
+  const Wing wing{{{{0, 0, 0}, {}, 300, sharp}, {{52.5, 490, 4}, {}, 195, sharp}}};
+  const auto at = [](double x, double diameter) {
+    return BodySection{{x, 107, 2}, {}, {"circle", {{"diameter", diameter}}}};
+  };
+  const Body pod{{at(-4, 38), at(46, 40), at(145, 2)}, false, {}, {}};
+  const double radius = 10.0;
+  const Part panel = *BuildWing(wing, kTolerance, "wing");
+  const Part body = *BuildBody(pod, kTolerance, "body");
+  const Hull::Placed one[] = {{body, kHere}}, on[] = {{panel, kHere}};
+  const auto first = std::make_shared<const Hull>(*Hull::Of(one, kTolerance, 0.05));
+  const auto second = std::make_shared<const Hull>(*Hull::Of(on, kTolerance, 0.05));
+  const auto meeting = Meeting::Of(first, second, kTolerance);
+  REQUIRE(meeting);
+  const auto roundings = meeting->Round(radius, kTolerance, "joint");
+  REQUIRE(roundings);
+  REQUIRE(roundings->size() == 1);
+  for (const Patch& patch : roundings->front().part.patches) {
+    const Surface& surface = patch.surface;
+    double most = -1e9;
+    for (int i = 0; i <= 2000; ++i) {
+      for (int j = 1; j < 20; ++j) {
+        const double u = j / 20.0, v = surface.v().last() * i / 2000.0;
+        const SurfacePoint p = surface.At(u, v);
+        const Vec3 n = surface.Normal(u, v);
+        const double e = Dot(p.u, p.u), f = Dot(p.u, p.v), g = Dot(p.v, p.v);
+        most = std::max(most, 0.5 * (Dot(p.uu, n) * g - 2.0 * Dot(p.uv, n) * f + Dot(p.vv, n) * e) /
+                                  (e * g - f * f));
+      }
+    }
+    // Nowhere is it more hollow than the ball: lines that run over each other would be.
+    CHECK(most < 1.0 / radius);
   }
 }

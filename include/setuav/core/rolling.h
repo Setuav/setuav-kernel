@@ -25,7 +25,8 @@ struct Seam {
 // along it. It starts and ends where a ball on its way around touches them, and leaves both as they
 // bend there, in the mean over as far to both sides as it is wide. So it lies a little farther in
 // than the ball, by 6 % of the radius between two planes that stand square to each other. A hull
-// that bends away more than the ball does is followed as far as that.
+// that bends away more than the ball does is followed as far as that. Where the ball nearly turns
+// on the spot, as around a sharp nose, it keeps to the ball instead.
 struct Rolled {
   Part part;
   // Whether, along the first and along the last `u` of each patch, the ball does not touch a
