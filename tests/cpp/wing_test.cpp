@@ -373,11 +373,11 @@ TEST_CASE("A tip is carried on from the edge of its wing") {
   }
   CheckOutward(*tip, 0.5);
   CheckContract({part, *tip});
-  // Its section in the middle is that of the wing between the guides.
-  const Vec3 at = guides.leading.At(0.5).place, to = guides.trailing.At(0.5).place;
+  // Where it ends its section is that of the wing between the guides.
+  const Vec3 at = guides.leading.At(1.0).place, to = guides.trailing.At(1.0).place;
   const double s = 0.6, height = wing.sections.back().airfoil.At(s).value;
-  const Vec3 want = at + (s * s) * (to - at) + height * guides.height.At(0.5).place;
-  CHECK(Length(on.At(s, 0.5).place - want) <= kTolerance);
+  const Vec3 want = at + (s * s) * (to - at) + height * guides.height.At(1.0).place;
+  CHECK(Length(on.At(s, 1.0).place - want) <= kTolerance);
 
   airframe::Guides beside = guides;
   beside.leading = line(nose + 0.001 * out, nose, nose, nose);
@@ -422,6 +422,43 @@ TEST_CASE("A root is carried from where it closes to the edge of its wing") {
   apart[0].height = line(0, 1, up, 1.1 * up);
   CHECK_FALSE(airframe::BuildCarriedRoot(part, apart, "root"));
   CHECK_FALSE(airframe::BuildCarriedRoot(part, {}, "root"));
+}
+
+TEST_CASE("Tips and roots leave a wing without a corner where its airfoil changes") {
+  Wing wing;
+  wing.sections = {{{0, 100, 0}, {}, 250.0, Naca("4415")},
+                   {{30, 500, 20}, {}, 150.0, Naca("0009")}};
+  const Part part = Built(wing);
+  const Surface& skin = part.patches[0].surface;
+  // Guides that go on as the edges of the wing do, their heights as long as at its end.
+  const auto guides = [&](std::size_t n, double from, double to) {
+    const WingSection &a = wing.sections[0], &b = wing.sections[1];
+    const auto line = [&](Vec3 first, Vec3 last) {
+      const auto at = [&](double y) { return first + (y - 100.0) / 400.0 * (last - first); };
+      const double third = (to - from) / 3.0;
+      return *Curve::Make(*Basis::Make(3, {0, 0, 0, 0, 1, 1, 1, 1}),
+                          {at(from), at(from + third), at(to - third), at(to)});
+    };
+    const Vec3 up{0, 0, wing.sections[n].chord};
+    return airframe::Guides{
+        line(a.position, b.position),
+        line(a.position + Vec3{a.chord, 0, 0}, b.position + Vec3{b.chord, 0, 0}), line(up, up)};
+  };
+  const auto tip = airframe::BuildCarriedTip(part, guides(1, 500, 560), "tip");
+  const auto root = airframe::BuildCarriedRoot(part, std::array{guides(0, 20, 100)}, "root");
+  REQUIRE(tip);
+  REQUIRE(root);
+  for (int i = 1; i < 40; ++i) {
+    const double u = -1.0 + i / 20.0;
+    const auto apart = [](Vec3 a, Vec3 b) { return Length(Cross(a, b)); };
+    // An open trailing edge stays as far open: there half of what it opens by along the wing is
+    // left, 0.0105 of the thickness on each side.
+    const double opens = 0.0105 * (0.15 * 250.0 - 0.09 * 150.0) / 400.0 * std::abs(u * u * u);
+    CHECK(apart(tip->patches[0].surface.Normal(u, 0.0), skin.Normal(u, 500.0)) <=
+          opens + kTolerance / 60.0);
+    CHECK(apart(root->patches[0].surface.Normal(u, 1.0), skin.Normal(u, 100.0)) <=
+          opens + kTolerance / 60.0);
+  }
 }
 
 TEST_CASE("A cap closes the end of a wing over its edge") {

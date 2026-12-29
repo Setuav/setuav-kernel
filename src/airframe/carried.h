@@ -19,7 +19,8 @@ struct Around {
 core::Basis AcrossTheEdge();
 
 // Patches behind the ones before: rows of control points along the way, in each the leading edge,
-// the trailing edge, and for each airfoil how far a height as long as the chord goes.
+// the trailing edge, and for each airfoil how far a height as long as the chord goes; the last ones
+// may be missing.
 struct CarriedBand {
   core::Basis along;
   std::vector<std::vector<core::Vec3>> rows;

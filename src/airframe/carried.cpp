@@ -46,7 +46,7 @@ Part Assemble(std::vector<CarriedBand>& bands, const Around& around, const std::
       } else {
         for (std::size_t i = 0; i < across; ++i) {
           Vec3 place = (1.0 - squares[i]) * row[0] + squares[i] * row[1];
-          for (std::size_t k = 0; k < around.heights.size(); ++k) {
+          for (std::size_t k = 0; k + 2 < row.size(); ++k) {
             place += around.heights[k][i] * row[2 + k];
           }
           places.push_back(place);

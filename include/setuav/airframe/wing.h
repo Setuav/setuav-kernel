@@ -36,6 +36,8 @@ core::Result<core::Part> BuildWing(const Wing& wing, double tolerance, const std
 
 // How a section is carried on: where its leading and its trailing edge go, and which way and how
 // far from its chord a height as long as this goes. They have one basis.
+// Along guides of degree 3 the airfoil goes on changing at first as it does along the wing, and has
+// its heights back where they end, so that it leaves the wing without a corner of its own.
 struct Guides {
   core::Curve leading, trailing, height;
 };

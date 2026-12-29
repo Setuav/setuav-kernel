@@ -138,9 +138,9 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 | Three lines | One, split along sharp corners, and across where a line has a corner or runs square to the length |
 | Blended wing | One above and one below from wing to wing, split along corners of its top and its bottom line, and across where an edge has a corner or runs square to the span. One more on the flat of a cut nose, which runs into a point at the wing. |
 | Lifting surface | One, split where a corner is, where its rounding starts and ends, and where an airfoil starts to change into another |
-| Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip |
+| Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip. Its airfoil goes on changing at first as it does along the wing, and is that of the wing's tip again where it ends. |
 | Round and sharp tip | One over a round edge, two that meet at a sharp one |
-| Straight, continuous and blended root | One, from the wing's root to the plane of symmetry or into the body |
+| Straight, continuous and blended root | One, from the wing's root to the plane of symmetry or into the body. The airfoil of a continuous and of a blended one goes on changing at first as it does along the wing, and is that of the wing's root again where it closes. |
 | Rounding | One behind the other along the seam, which closes: one for each stretch in which a ball that rolls along there touches the same surface or turns around the same sharp edge. `u0` lands on what the part stands on and `u1` on the part. One of degree 5 in `u`: it starts and ends where the ball touches and leaves both parts as they bend there, so it lies a little farther in than the ball, by 6 % of the radius between two planes that stand square to each other. In a hollow too narrow for the ball it touches both sides, and its edge spans the bottom. Near given places the ball gets smaller: beside a trailing edge, for the rounding to end there and not to turn around it. |
 | Root tangent to its body | One of degree 5 in `v`. Its six rows of points are the landing line, two that follow the body's direction and bend, two that follow the wing's, and the wing's section. |
 
