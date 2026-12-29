@@ -83,7 +83,7 @@ TEST_CASE("A wing with a sharp trailing edge is rounded into a fuselage") {
   }
 }
 
-TEST_CASE("A patch of its own rounds a joint around a sharp nose") {
+TEST_CASE("The lines that a ball leaves around a sharp nose follow each other") {
   // A pod that narrows into the front of a swept wing.
   const Airfoil sharp = *Airfoil::Naca("2407");
   const Wing wing{{{{0, 0, 0}, {}, 300, sharp}, {{52.5, 490, 4}, {}, 195, sharp}}};
@@ -91,7 +91,6 @@ TEST_CASE("A patch of its own rounds a joint around a sharp nose") {
     return BodySection{{x, 107, 2}, {}, {"circle", {{"diameter", diameter}}}};
   };
   const Body pod{{at(-4, 38), at(46, 40), at(145, 2)}, false, {}, {}};
-  const double radius = GENERATE(10.0, 15.0);
   const Part panel = *BuildWing(wing, kTolerance, "wing");
   const Part body = *BuildBody(pod, kTolerance, "body");
   const Hull::Placed one[] = {{body, kHere}}, on[] = {{panel, kHere}};
@@ -99,46 +98,23 @@ TEST_CASE("A patch of its own rounds a joint around a sharp nose") {
   const auto second = std::make_shared<const Hull>(*Hull::Of(on, kTolerance, 0.05));
   const auto meeting = Meeting::Of(first, second, kTolerance);
   REQUIRE(meeting);
+  const double radius = 10.0;
   const auto roundings = meeting->Round(radius, kTolerance, "joint");
   REQUIRE(roundings);
   REQUIRE(roundings->size() == 1);
-  const std::vector<Patch>& patches = roundings->front().part.patches;
-  // Where the ball turns around the sharp trailing edge its lines meet there.
-  const auto on_faces = [&](std::size_t n) {
-    const auto [around_first, around_second] = roundings->front().turns[n];
-    return !around_first && !around_second;
-  };
-  for (std::size_t n = 0; n < patches.size(); ++n) {
-    if (!on_faces(n)) continue;
-    const Surface& surface = patches[n].surface;
-    double most = -1e9;
+  const Rolled& rounding = roundings->front();
+  for (std::size_t n = 0; n < rounding.part.patches.size(); ++n) {
+    // Where the ball turns around the sharp trailing edge its lines meet there.
+    if (rounding.turns[n][0] || rounding.turns[n][1]) continue;
+    const Surface& surface = rounding.part.patches[n].surface;
     for (int i = 0; i <= 2000; ++i) {
-      for (int j = 1; j < 20; ++j) {
-        const double u = j / 20.0, v = surface.v().last() * i / 2000.0;
-        const SurfacePoint p = surface.At(u, v);
-        const Vec3 normal = surface.Normal(u, v);
-        const double e = Dot(p.u, p.u), f = Dot(p.u, p.v), g = Dot(p.v, p.v);
-        most = std::max(
-            most,
-            0.5 * (Dot(p.uu, normal) * g - 2.0 * Dot(p.uv, normal) * f + Dot(p.vv, normal) * e) /
-                (e * g - f * f));
+      const double v = surface.v().last() * i / 2000.0;
+      const Vec3 from = surface.Normal(0.0, v), to = surface.Normal(1.0, v);
+      const Vec3 across = Cross(from, to);
+      for (double u : {0.25, 0.5, 0.75}) {
+        // Its lines follow each other all the way across.
+        CHECK(Dot(surface.At(u, v).v, across) * Dot(surface.At(0.0, v).v, across) > 0.0);
       }
-    }
-    // Nowhere is it more hollow than the ball: lines that run over each other would be.
-    CHECK(most < 1.0 / radius);
-  }
-  // Each one goes on where the one before it ends, as that bends there.
-  REQUIRE(patches.size() > 1);
-  for (std::size_t n = 0; n < patches.size(); ++n) {
-    const std::size_t next = (n + 1) % patches.size();
-    if (!on_faces(n) || !on_faces(next)) continue;
-    const Surface &before = patches[n].surface, &after = patches[next].surface;
-    if (before.u().size() == after.u().size()) continue;
-    for (double u : {0.0, 0.2, 0.5, 0.8, 1.0}) {
-      const SurfacePoint from = before.At(u, before.v().last()), to = after.At(u, 0.0);
-      CHECK(Near(from.place, to.place, 1e-9));
-      CHECK(Near(from.v, to.v, 1e-9));
-      CHECK(Near(from.vv, to.vv, 1e-9));
     }
   }
 }

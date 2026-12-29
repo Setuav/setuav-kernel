@@ -2,6 +2,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <memory>
 
 #include "setuav/core/mesh.h"
@@ -52,15 +53,10 @@ void AllOver(const Rolled& rounding, See see) {
   }
 }
 
-// How a rounding bends across, above 0 towards its normal, at one of its edges; and how far off
-// that may be where the points of the line across are off by `kTolerance`.
-struct Bend {
-  double value, within;
-};
-Bend BendAt(const Surface& surface, double u, double v) {
-  const SurfacePoint at = surface.At(u, v);
-  const double square = Dot(at.u, at.u);
-  return {Dot(at.uu, surface.Normal(u, v)) / square, 80.0 * kTolerance / square};
+// Whether the line across a rounding leaves one of its edges along a hull with this normal there.
+// The first two of its points may each be off by `kTolerance`.
+bool Leaves(const Surface& surface, double u, double v, Vec3 normal) {
+  return std::abs(Dot(surface.At(u, v).u, normal)) <= 2.0 * surface.u().degree() * kTolerance;
 }
 
 }  // namespace
@@ -92,7 +88,7 @@ TEST_CASE("A ball rolls around where a bar comes out of a sphere") {
     CHECK(rounding.part.patches.size() == 1);
     AllOver(rounding, [&](std::size_t, double u, double, Vec3 place) {
       const double off = std::hypot(std::hypot(place.x, place.y) - around, std::abs(place.z) - up);
-      CHECK(off >= radius - kTolerance - 2.0 * kOnePlace);
+      CHECK(std::abs(off - radius) <= kTolerance + 2.0 * kOnePlace);
       CHECK(std::hypot(place.x, place.y) >= bar - kTolerance - 2.0 * kOnePlace);
       CHECK(Length(place) >= ball - kTolerance - 2.0 * kOnePlace);
       if (u == 0.0) CHECK(std::abs(Length(place) - ball) <= kTolerance + 2.0 * kOnePlace);
@@ -105,12 +101,11 @@ TEST_CASE("A ball rolls around where a bar comes out of a sphere") {
     const Vec3 middle = surface.At(0.5, 0.0).place, normal = surface.Normal(0.5, 0.0);
     CHECK(normal.x * middle.x + normal.y * middle.y > 0.0);
     CHECK(normal.z * middle.z > 0.0);
-    // It leaves the sphere as that bends, and the bar straight on.
     for (int i = 0; i <= 50; ++i) {
       const double v = surface.v().last() * i / 50.0;
-      const Bend from = BendAt(surface, 0.0, v), to = BendAt(surface, 1.0, v);
-      CHECK(std::abs(from.value + 1.0 / ball) <= from.within);
-      CHECK(std::abs(to.value) <= to.within);
+      const Vec3 on_ball = surface.At(0.0, v).place, on_bar = surface.At(1.0, v).place;
+      CHECK(Leaves(surface, 0.0, v, (1.0 / ball) * on_ball));
+      CHECK(Leaves(surface, 1.0, v, {on_bar.x / bar, on_bar.y / bar, 0.0}));
     }
     const auto& points = surface.points();
     const std::size_t count = surface.u().size();
@@ -138,17 +133,9 @@ TEST_CASE("A ball turns around the sharp edges of a mast") {
     const double across = std::max(std::abs(place.x) - 20.0, 0.0);
     const double beside = std::max(std::abs(place.y) - 5.0, 0.0);
     const double off = std::hypot(std::hypot(across, beside) - radius, place.z - radius);
-    CHECK(off >= radius - kTolerance - 2.0 * kOnePlace);
-    CHECK(off <= 1.06 * radius);
+    CHECK(std::abs(off - radius) <= kTolerance + 2.0 * kOnePlace);
     CHECK(place.z >= -kTolerance);
   });
-  // The sides and the ground are flat, and so is the way around an edge between two of them.
-  for (const Patch& patch : rounding.part.patches) {
-    for (double u : {0.0, 1.0}) {
-      const Bend bend = BendAt(patch.surface, u, 0.5 * patch.surface.v().last());
-      CHECK(std::abs(bend.value) <= bend.within);
-    }
-  }
 }
 
 TEST_CASE("A rounding goes over a jump in how the ground bends") {
@@ -177,13 +164,8 @@ TEST_CASE("A rounding goes over a jump in how the ground bends") {
     const Vec3 foot = surface.At(0.0, v).place, normal = surface.Normal(0.5, v);
     turned = std::max(turned, Length(Cross(last, normal)));
     last = normal;
-    // Its width away from there it bends as the ground does.
-    if (std::abs(foot.x) < 10.0) continue;
-    const Bend bend = BendAt(surface, 0.0, v);
-    const Vec3 way = (1.0 / Length(surface.At(0.0, v).u)) * surface.At(0.0, v).u;
     const double slope = foot.x > 0.0 ? 2.0 * falls * foot.x : 0.0;
-    const double own = foot.x > 0.0 ? -2.0 * falls * way.x * way.x / std::hypot(1.0, slope) : 0.0;
-    CHECK(std::abs(bend.value - own) <= bend.within);
+    CHECK(Leaves(surface, 0.0, v, (1.0 / std::hypot(1.0, slope)) * Vec3{slope, 0.0, 1.0}));
   }
   // It turns evenly there too: half a degree of the way around at a time, and never twice of it.
   CHECK(turned < std::acos(-1.0) / 180.0);
@@ -256,6 +238,23 @@ TEST_CASE("A ball too large for a hollow touches both of its sides") {
     CHECK(std::hypot(place.x, place.y) >= 12.0 - kTolerance);
     CHECK(std::hypot(place.x, place.y) <= 12.0 + radius + radius * rise / steep + kTolerance);
   });
+}
+
+TEST_CASE("A ball that would go back between the places that it touches is refused") {
+  // Where a thin mast stands on a tube, the ball that comes along around the tube turns around both
+  // at once: around the mast with the radii of both, and around the tube square to that. The line
+  // between the two goes on as long as the squares of what it loses to them add up to less than 1.
+  const double mast = 1.0, tube = 10.0;
+  const Matrix across = {1, 0, 0, 0, 0, 0, -1, 40, 0, 1, 0, 0, 0, 0, 0, 1};
+  const auto meeting =
+      Meeting::Of(HullOf({Bar(mast, 40.0)}), HullOf({Bar(tube, 80.0)}, across), kTolerance);
+  REQUIRE(meeting);
+  const auto lost = [&](double radius) {
+    return std::pow(radius / (radius + mast), 2) + std::pow(radius / (radius + tube), 2);
+  };
+  REQUIRE((lost(8.0) < 1.0 && 1.0 < lost(9.0)));
+  CHECK(meeting->Round(8.0, kTolerance, "joint"));
+  CHECK_FALSE(meeting->Round(9.0, kTolerance, "joint"));
 }
 
 TEST_CASE("What a ball cannot get around is refused") {

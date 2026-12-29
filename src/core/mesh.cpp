@@ -53,16 +53,24 @@ Polynomial<T> AlongV(const Polynomial<T>& of) {
 template <class T>
 Polynomial<T> operator*(const Polynomial<T>& a, const Polynomial<double>& b) {
   Polynomial<T> product{a.p + b.p, a.q + b.q};
-  const auto share = [](int n, int i, int m, int k) {
-    return Choose(n, i) * Choose(m, k) / Choose(n + m, i + k);
+  // How much the product of two coefficients counts, by the number of the one and of the other.
+  const auto shares = [](int n, int m) {
+    std::vector<double> all;
+    for (int i = 0; i <= n; ++i) {
+      for (int k = 0; k <= m; ++k) {
+        all.push_back(Choose(n, i) * Choose(m, k) / Choose(n + m, i + k));
+      }
+    }
+    return all;
   };
+  const std::vector<double> around = shares(a.p, b.p), along = shares(a.q, b.q);
   for (int j = 0; j <= a.q; ++j) {
     for (int l = 0; l <= b.q; ++l) {
-      const double along = share(a.q, j, b.q, l);
-      for (int i = 0; i <= a.p; ++i) {
-        for (int k = 0; k <= b.p; ++k) {
+      for (int k = 0; k <= b.p; ++k) {
+        const double value = along[j * (b.q + 1) + l] * b.At(k, l);
+        for (int i = 0; i <= a.p; ++i) {
           T& sum = product.At(i + k, j + l);
-          sum = sum + (along * share(a.p, i, b.p, k) * b.At(k, l)) * a.At(i, j);
+          sum = sum + (value * around[i * (b.p + 1) + k]) * a.At(i, j);
         }
       }
     }

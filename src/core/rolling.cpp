@@ -9,7 +9,6 @@
 #include <tuple>
 #include <utility>
 
-#include "fill.h"
 #include "setuav/core/fit.h"
 
 namespace setuav::core {
@@ -132,28 +131,6 @@ std::array<double, 2> StepsAlong(const FacePoint& at, Vec3 way) {
   return {per * (vv * Dot(way, u) - uv * Dot(way, v)), per * (uu * Dot(way, v) - uv * Dot(way, u))};
 }
 
-// How a surface bends along a `way` of length 1 on it: above 0 towards its normal.
-double BendAlong(const FacePoint& at, Vec3 way) {
-  const auto [u, v] = StepsAlong(at, way);
-  return -Dot(u * at.normal_by[0] + v * at.normal_by[1], way);
-}
-
-// The same for a hull where it is touched. On a sharp edge it goes over from what the one surface
-// has to what the other one has, as the ball turns.
-double BendAt(const Hull& hull, const Touch& touch, const Contact& contact, Vec3 way) {
-  if (!touch.OnEdge()) return BendAlong(contact, way);
-  const Vec3 edge = Unit(contact.place_by[0]);
-  const double along = Dot(way, edge), aside = Dot(way, Cross(contact.normal, edge));
-  double bends[2];
-  for (int n : {0, 1}) {
-    const Rim rim = n == 0 ? Rim{touch.surface, touch.side, touch.at[0]} : touch.beyond;
-    const Touch on = OnSurface(hull, rim).first;
-    const FacePoint face = AtFace(hull.surface(on.surface), on.at[0], on.at[1]);
-    bends[n] = BendAlong(face, along * edge + aside * Cross(face.normal, edge));
-  }
-  return bends[0] + touch.at[1] * (bends[1] - bends[0]);
-}
-
 // ---- The ball
 
 using Four = std::array<double, 4>;
@@ -218,12 +195,18 @@ struct Ball {
   Vec3 ApartBy(int k) const {
     return (k < 2 ? 1.0 : -1.0) * OwnBy(k) + RadiusBy(k) * (at[0].normal - at[1].normal);
   }
+  double RadiusBy(const Four& by) const {
+    return by[0] * RadiusBy(0) + by[1] * RadiusBy(1) + by[2] * RadiusBy(2) + by[3] * RadiusBy(3);
+  }
   Vec3 CentreBy(int k) const { return 0.5 * OwnBy(k) + RadiusBy(k) * Out(); }
   Vec3 CentreBy(const Four& by) const {
     return by[0] * CentreBy(0) + by[1] * CentreBy(1) + by[2] * CentreBy(2) + by[3] * CentreBy(3);
   }
   Vec3 PlaceBy(int n, const Four& by) const {
     return by[2 * n] * at[n].place_by[0] + by[2 * n + 1] * at[n].place_by[1];
+  }
+  Vec3 NormalBy(int n, const Four& by) const {
+    return by[2 * n] * at[n].normal_by[0] + by[2 * n + 1] * at[n].normal_by[1];
   }
   // The way along the seam.
   Vec3 Way() const { return Unit(Cross(at[0].normal, at[1].normal)); }
@@ -746,37 +729,14 @@ std::optional<Ball> Grown(const Table& table, Ball ball) {
 
 // ---- What it leaves
 
-// Where a ball touches both hulls, the normals there, how each hull bends on the way to the other
-// place, above 0 towards its normal, and how far the slowest place between them on the ball goes
-// while its centre goes a mm. For a ball that turns around an edge that is the edge itself, where
-// the lines meet and do not get in each other's way: it counts as 1.
-struct Reach {
-  double radius;
-  Vec3 place[2], normal[2];
-  double bend[2];
-  double pace;
-
-  double angle() const {
-    return std::atan2(Length(Cross(normal[0], normal[1])), Dot(normal[0], normal[1]));
-  }
-  // Around on the ball.
-  double length() const { return radius * angle(); }
-  // The way from there to the other place, square to the normal.
-  Vec3 Leaving(int n) const { return Unit(Dot(normal[0], normal[1]) * normal[n] - normal[1 - n]); }
+// Where a ball is, the ways from there to the places where it touches the second hull and the first
+// one, of length 1, and how all of these move; and how large it is.
+struct Arc {
+  Vec3 centre, centre_by, second, first, second_by, first_by;
+  double radius, radius_by;
 };
 
-// The pace of the slowest place between those that a ball touches, by how much slower than its
-// centre these two go and the angle between them. The place in a direction `n` is slower by the
-// radius times how the way of the centre bends towards `n`, so that along the arc this is a sine.
-double SlowestPace(double first, double second, double angle) {
-  const double c = std::cos(angle);
-  const bool between = second > first * c && first > second * c;
-  const double slower =
-      between ? std::hypot(first, (second - first * c) / std::sin(angle)) : std::max(first, second);
-  return std::clamp(1.0 - slower, 0.0, 1.0);
-}
-
-// The lines that balls leave all along a stretch.
+// Balls all along a stretch.
 class Way {
  public:
   Way(const Table& table, const std::vector<Ball>& balls) : table_(table), balls_(balls) {
@@ -798,28 +758,7 @@ class Way {
 
   double length() const { return at_.back(); }
 
-  std::optional<Reach> At(double at) const {
-    const auto ball = BallAt(at);
-    if (!ball) return std::nullopt;
-    Reach reach{ball->radius,
-                {ball->at[0].place, ball->at[1].place},
-                {ball->at[0].normal, ball->at[1].normal},
-                {},
-                0.0};
-    const Vec3 way = ball->Way();
-    const Four by = Rolling(*ball, way);
-    double slower[2];
-    for (int n : {0, 1}) {
-      reach.bend[n] = BendAt(table_.hull(n), ball->touch[n], ball->at[n], reach.Leaving(n));
-      slower[n] = 1.0 - Dot(ball->PlaceBy(n, by), way);
-    }
-    const bool turns = ball->touch[0].OnEdge() || ball->touch[1].OnEdge();
-    reach.pace = turns ? 1.0 : SlowestPace(slower[0], slower[1], reach.angle());
-    return reach;
-  }
-
- private:
-  std::optional<Ball> BallAt(double at) const {
+  std::optional<Arc> At(double at) const {
     const auto after = std::upper_bound(at_.begin() + 1, at_.end() - 1, at);
     const std::size_t i = static_cast<std::size_t>(after - at_.begin()) - 1;
     const double length = at_[i + 1] - at_[i], s = (at - at_[i]) / length;
@@ -838,15 +777,20 @@ class Way {
     // It stays square to how it moves, all three places of it together.
     Hold hold;
     const Vec3 centre = ball.CentreBy(by), places[] = {ball.PlaceBy(0, by), ball.PlaceBy(1, by)};
+    double pace = 0.0;
     for (int k = 0; k < 4; ++k) {
       hold.by[k] =
           Dot(ball.CentreBy(k), centre) + Dot(ball.at[k / 2].place_by[k % 2], places[k / 2]);
       hold.at[k] = ball.Number(k);
+      pace += hold.by[k] * by[k];
     }
     if (!table_.Settle(ball, hold)) return std::nullopt;
-    return ball;
+    by = Change(ball, hold, {0.0, 0.0, 0.0, pace});
+    return Arc{ball.centre,           ball.CentreBy(by),     -ball.at[1].normal, -ball.at[0].normal,
+               -ball.NormalBy(1, by), -ball.NormalBy(0, by), ball.radius,        ball.RadiusBy(by)};
   }
 
+ private:
   static double Length(Vec3 a, Vec3 b, Vec3 c) {
     return std::hypot(core::Length(a), core::Length(b), core::Length(c));
   }
@@ -860,330 +804,179 @@ class Way {
 // The same for a ball that turns on the spot between two places of a hull.
 class Turning {
  public:
-  Turning(const Table& table, const Stretch& stretch)
-      : table_(table), balls_(stretch.balls), hull_(*stretch.turns) {
-    const Vec3 from = balls_[0].at[hull_].normal, to = balls_[1].at[hull_].normal;
+  explicit Turning(const Stretch& stretch) : ball_(stretch.balls[0]), hull_(*stretch.turns) {
+    const Vec3 from = ball_.at[hull_].normal, to = stretch.balls[1].at[hull_].normal;
     const Vec3 across = Cross(from, to);
     angle_ = std::atan2(Length(across), Dot(from, to));
     aside_ = Unit(Cross(across, from));
   }
 
-  double length() const { return balls_[0].radius * angle_; }
+  double length() const { return ball_.radius * angle_; }
 
-  std::optional<Reach> At(double at) const {
-    const Ball& ball = balls_[0];
-    const int other = 1 - hull_;
-    const double angle = at / ball.radius;
-    Reach reach{ball.radius,
-                {ball.at[0].place, ball.at[1].place},
-                {ball.at[0].normal, ball.at[1].normal},
-                {},
-                1.0};
-    // Between the two places it goes over from how the hull bends at the one to that at the other.
-    double bends[2];
-    for (int n : {0, 1}) {
-      reach.normal[hull_] = balls_[n].at[hull_].normal;
-      bends[n] = BendAt(table_.hull(hull_), balls_[n].touch[hull_], balls_[n].at[hull_],
-                        reach.Leaving(hull_));
-    }
-    reach.bend[hull_] = bends[0] + angle / angle_ * (bends[1] - bends[0]);
-    const Vec3 normal = std::cos(angle) * ball.at[hull_].normal + std::sin(angle) * aside_;
-    reach.normal[hull_] = normal;
-    reach.place[hull_] = ball.centre - ball.radius * normal;
-    reach.bend[other] =
-        BendAt(table_.hull(other), ball.touch[other], ball.at[other], reach.Leaving(other));
-    return reach;
+  std::optional<Arc> At(double at) const {
+    const double angle = at / ball_.radius;
+    const Vec3 from = ball_.at[hull_].normal;
+    const Vec3 normal = std::cos(angle) * from + std::sin(angle) * aside_;
+    const Vec3 by = (1.0 / ball_.radius) * (std::cos(angle) * aside_ - std::sin(angle) * from);
+    Arc arc{ball_.centre, {}, -ball_.at[1].normal, -ball_.at[0].normal, {}, {}, ball_.radius, 0.0};
+    (hull_ == 1 ? arc.second : arc.first) = -normal;
+    (hull_ == 1 ? arc.second_by : arc.first_by) = -by;
+    return arc;
   }
 
  private:
-  const Table& table_;
-  const std::vector<Ball>& balls_;
+  const Ball& ball_;
   int hull_;
   double angle_;
   Vec3 aside_;
 };
 
-// The line across a rounding, from the second hull to the first one, as a Bézier curve.
-using Line = std::array<Vec3, 6>;
+// How much of its pace the slowest place between the two that a ball touches keeps, against its
+// centre. Below 0 the ball goes back there while it goes on: its line runs over the ones before.
+double SlowestPace(const Arc& arc) {
+  const Vec3 &a = arc.second, &b = arc.first;
+  const double cosine = Dot(a, b), sine = Length(Cross(a, b));
+  Vec3 way = (1.0 / sine) * Cross(a, b);
+  if (Dot(way, arc.centre_by) < 0.0) way = -way;
+  // Square to the line a place in the direction (sin(angle - s) a + sin(s) b) / sine goes slower by
+  // as much of each of these.
+  const double from = -arc.radius * Dot(arc.second_by, way);
+  const double to = -arc.radius * Dot(arc.first_by, way);
+  const bool between = to > from * cosine && from > to * cosine;
+  const double slower =
+      between ? std::hypot(from, (to - from * cosine) / sine) : std::max(from, to);
+  return Dot(arc.centre_by, way) - slower;
+}
 
-// The lines all the way around, in bands one behind the other.
-class Loop {
- public:
-  template <class Path>
-  void Add(Path path, bool on_faces) {
-    const double length = path.length();
-    bands_.push_back(
-        {length_, length, on_faces, [path = std::move(path)](double at) { return path.At(at); }});
-    length_ += length;
-  }
+// The line that a ball leaves between the two places that it touches, from the second hull to the
+// first: a circle to the last digit, as a rational curve of degree 4. With `e` for the way out from
+// its centre in the complex plane, that is z^2 / |z|^2, z being a quadratic polynomial that turns
+// by half of the angle. It goes around almost evenly, and its weights stay above 0.7 up to half a
+// turn.
+constexpr int kAround = 4;
+using Weights = std::array<double, kAround + 1>;
+struct Line {
+  // Each point times its weight, seen from an `origin`, and how all of it moves.
+  std::array<Moving, kAround + 1> points;
+  Weights weights, weights_by;
 
-  std::size_t size() const { return bands_.size(); }
-
-  // Looks how the hulls bend all the way around, at places an eighth of the width of the rounding
-  // apart: the weights with which they count in a mean add up to the same within 1e-4 then,
-  // wherever that is taken.
-  bool Survey() {
-    std::vector<Pace> paces;
-    for (const Band& band : bands_) {
-      auto here = band.at(0.0);
-      for (double at = 0.0; here && at < band.length;) {
-        const double step = std::min(0.125 * here->length(), band.length - at);
-        if (!(at + step > at)) return false;
-        const double middle = at + 0.5 * step;
-        here = band.at(middle);
-        if (!here) break;
-        // One that bends away more than the ball does is followed as far as that.
-        const double own = 1.0 / here->radius;
-        const auto [first, second] = here->bend;
-        bends_.push_back(
-            {band.start + middle, step, {std::max(first, -own), std::max(second, -own)}});
-        paces.push_back({here->pace, own, WideAt(*here)});
-        at += step;
-      }
-      if (!here) return false;
+  Line(const Arc& arc, Vec3 origin) {
+    const Vec3 &a = arc.second, &b = arc.first, &a_by = arc.second_by, &b_by = arc.first_by;
+    const double sine = Length(Cross(a, b));
+    const double angle = std::atan2(sine, Dot(a, b));
+    const double angle_by = -(Dot(a_by, b) + Dot(a, b_by)) / sine;
+    const Moving middle = Turned(a + b, a_by + b_by), aside = Turned(b - a, b_by - a_by);
+    // z goes from (c, -s) by (inner, 0) to (c, s), at its ends as fast as in the mean.
+    const double part = 0.25 * angle, part_by = 0.25 * angle_by;
+    const double c = std::cos(part), s = std::sin(part), c2 = std::cos(2.0 * part);
+    const double s2 = std::sin(2.0 * part);
+    const double inner = part / s, inner_by = part_by * (s - part * c) / (s * s);
+    const double turned = inner_by * c - inner * s * part_by, both = inner * inner_by;
+    weights = {1.0, inner * c, (c2 + 2.0 * inner * inner) / 3.0, inner * c, 1.0};
+    weights_by = {0.0, turned, (-2.0 * s2 * part_by + 4.0 * both) / 3.0, turned, 0.0};
+    const double x[] = {c2, inner * c, (1.0 + 2.0 * inner * inner) / 3.0};
+    const double x_by[] = {-2.0 * s2 * part_by, turned, 4.0 * both / 3.0};
+    const double y[] = {s2, inner * s, 0.0};
+    const double y_by[] = {2.0 * c2 * part_by, inner_by * s + inner * c * part_by, 0.0};
+    const Vec3 centre = arc.centre - origin;
+    for (int i = 0; i <= kAround; ++i) {
+      const int k = std::min(i, kAround - i);
+      const double side = 2 * i < kAround ? -1.0 : 1.0;
+      const Vec3 out = x[k] * middle.place + (side * y[k]) * aside.place;
+      const Vec3 out_by = x_by[k] * middle.place + x[k] * middle.along +
+                          (side * y_by[k]) * aside.place + (side * y[k]) * aside.along;
+      points[i] = {weights[i] * centre + arc.radius * out,
+                   weights_by[i] * centre + weights[i] * arc.centre_by + arc.radius_by * out +
+                       arc.radius * out_by};
     }
-    nearer_ = bends_;
-    for (std::size_t i = 0; i < bends_.size(); ++i) {
-      double slowest = kEndless, fastest = 0.0;
-      Around(bends_[i].at, paces[i].wide, [&](std::size_t near, double) {
-        slowest = std::min(slowest, paces[near].pace);
-        fastest = std::max(fastest, paces[near].pace);
-      });
-      const double share = fastest > 0.0 ? slowest / fastest : 0.0;
-      for (double& bend : nearer_[i].of) bend = paces[i].own + share * (bend - paces[i].own);
-      // More of the way is lost to the turn there than is left of it.
-      if (!(paces[i].pace < 0.5 * fastest)) continue;
-      const double from = bends_[i].at - paces[i].wide, to = bends_[i].at + paces[i].wide;
-      if (!crowds_.empty() && from <= crowds_.back().to) {
-        crowds_.back().to = to;
-      } else {
-        crowds_.push_back({from, to});
-      }
-    }
-    return true;
-  }
-
-  // A surface of the rounding, and the band in which it starts.
-  struct Piece {
-    Surface surface;
-    std::size_t band;
-    bool crowded;
-  };
-
-  // The surfaces all the way around. Where the ball all but stops to turn its lines crowd together,
-  // and those that lie farther in than it does run over each other: there one of its own fills the
-  // gap, over all bands that it takes, and leaves the hulls and the lines beside it as these do.
-  // Beside a jump in how a hull bends there may be none that is smooth. `nearer`, the lines instead
-  // follow the hulls only by the share that the slowest place of the ball has of the pace of the
-  // fastest one within the width of the rounding, and for the rest the ball.
-  Result<std::vector<Piece>> Fitted(double tolerance, bool nearer) {
-    if (nearer) {
-      bends_ = nearer_;
-      crowds_.clear();
-    }
-    std::vector<Piece> pieces;
-    for (std::size_t n = 0; n < bands_.size(); ++n) {
-      if (auto error = Fit(n, tolerance, pieces)) return *error;
-    }
-    const auto goes_on = [&](std::size_t i) {
-      return pieces[i].crowded && pieces[(i + pieces.size() - 1) % pieces.size()].crowded;
-    };
-    std::size_t start = 0;
-    while (start < pieces.size() && goes_on(start)) ++start;
-    std::rotate(pieces.begin(), pieces.begin() + (start % pieces.size()), pieces.end());
-    std::vector<Piece> joined;
-    for (const Piece& piece : pieces) {
-      if (!joined.empty() && piece.crowded && joined.back().crowded) {
-        auto both = Joined(joined.back().surface, piece.surface);
-        if (!both) return both.error();
-        joined.back().surface = *std::move(both);
-      } else {
-        joined.push_back(piece);
-      }
-    }
-    for (Piece& piece : joined) {
-      if (!piece.crowded) continue;
-      auto filled = Filled(piece.surface, tolerance);
-      if (!filled) return filled.error();
-      piece.surface = *std::move(filled);
-    }
-    return joined;
   }
 
  private:
-  // Two strips one behind the other as one.
-  static Result<Surface> Joined(const Surface& first, const Surface& second) {
-    const Basis &from = first.v(), &to = second.v();
-    std::vector<double> knots(from.knots().begin(), from.knots().end() - 1);
-    for (auto knot = to.knots().begin() + to.degree() + 1; knot != to.knots().end(); ++knot) {
-      knots.push_back(from.last() + (*knot - to.first()));
-    }
-    auto along = Basis::Make(from.degree(), std::move(knots));
-    if (!along) return along.error();
-    std::vector<Vec3> points = first.points();
-    points.insert(points.end(), second.points().begin() + second.u().size(), second.points().end());
-    return Surface::Make(first.u(), *std::move(along), std::move(points));
+  // The direction of `a`, and how it turns.
+  static Moving Turned(Vec3 a, Vec3 a_by) {
+    const double per = 1.0 / Length(a);
+    const Vec3 way = per * a;
+    return {way, per * (a_by - Dot(a_by, way) * way)};
   }
-
-  // Adds the strips of a band, those where the ball all but stops on their own.
-  std::optional<Error> Fit(std::size_t n, double tolerance, std::vector<Piece>& pieces) const {
-    const Band& band = bands_[n];
-    constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
-    const auto rows = [&](double at, std::span<Moving> all) {
-      const auto line = At(band, at);
-      const auto by = at == 0.0 || at == band.length ? PaceAt(band, at) : std::nullopt;
-      const Vec3 none{kNone, kNone, kNone};
-      for (std::size_t i = 0; i < all.size(); ++i) {
-        all[i] = {line ? (*line)[i] : none, by ? (*by)[i] : none};
-      }
-    };
-    std::vector<double> breaks{0.0};
-    std::vector<bool> crowded;
-    const auto until = [&](double at, bool is) {
-      if (!(at > breaks.back())) return;
-      breaks.push_back(at);
-      crowded.push_back(is);
-    };
-    for (double around : {-length_, 0.0, length_}) {
-      for (const Crowd& crowd : crowds_) {
-        until(std::min(crowd.from + around - band.start, band.length), false);
-        until(std::min(crowd.to + around - band.start, band.length), band.on_faces);
-      }
-    }
-    until(band.length, false);
-    const auto curves = FitTogether(rows, std::vector<double>(6, tolerance), breaks);
-    if (!curves) return curves.error();
-    std::vector<Vec3> points;
-    for (std::size_t j = 0; j < curves->front().points().size(); ++j) {
-      for (const Curve& curve : *curves) points.push_back(curve.points()[j]);
-    }
-    const auto across = Basis::Make(5, {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1});
-    if (!across) return across.error();
-    const auto strip = Surface::Make(*across, curves->front().basis(), std::move(points));
-    if (!strip) return strip.error();
-    for (std::size_t i = 0; i < crowded.size(); ++i) {
-      auto surface = Between(*strip, breaks[i], breaks[i + 1]);
-      if (!surface) return surface.error();
-      pieces.push_back({*std::move(surface), n, crowded[i]});
-    }
-    return std::nullopt;
-  }
-
-  struct Band {
-    double start, length;
-    bool on_faces;  // Whether the ball rolls along there and touches no sharp edge.
-    std::function<std::optional<Reach>(double)> at;
-  };
-  // How both hulls bend at a place of the loop, which stands for a `step` of it.
-  struct Bend {
-    double at, step, of[2];
-  };
-  // The pace of the ball there, how it bends itself, and how far to both sides hulls count.
-  struct Pace {
-    double pace, own, wide;
-  };
-  // Where the ball all but stops to turn, as around a sharp nose, and the width of the rounding to
-  // both sides of that.
-  struct Crowd {
-    double from, to;
-  };
-
-  double WideAt(const Reach& reach) const { return std::min(reach.length(), 0.5 * length_); }
-
-  // All bends less than `wide` from a place of the loop, by their number and how far they are.
-  template <class Each>
-  void Around(double at, double wide, Each each) const {
-    for (double middle : {at - length_, at, at + length_}) {
-      auto bend = std::lower_bound(bends_.begin(), bends_.end(), middle - wide,
-                                   [](const Bend& b, double least) { return b.at < least; });
-      for (; bend != bends_.end() && bend->at < middle + wide; ++bend) {
-        each(static_cast<std::size_t>(bend - bends_.begin()), bend->at - middle);
-      }
-    }
-  }
-
-  // The line at a place of a band. It leaves both hulls as they bend, at the pace at which it would
-  // go around on the ball. What counts is how they bend in the mean as far to both sides as it is
-  // long: so it has no jump where they do. The weight has two derivatives without one.
-  std::optional<Line> At(const Band& band, double at) const {
-    const auto reach = band.at(at);
-    if (!reach) return std::nullopt;
-    const double length = reach->length(), wide = WideAt(*reach);
-    double sum = 0.0, bends[2] = {};
-    Around(band.start + at, wide, [&](std::size_t i, double off) {
-      const double far = off / wide, left = 1.0 - far * far;
-      const double weight = bends_[i].step * left * left * left;
-      sum += weight;
-      for (int n : {0, 1}) bends[n] += weight * bends_[i].of[n];
-    });
-    Line line;
-    for (int n : {0, 1}) {
-      const Vec3 way = length * reach->Leaving(n);
-      const Vec3 turning = (length * length * bends[n] / sum) * reach->normal[n];
-      const auto from = [&](int i) -> Vec3& { return line[n == 1 ? i : 5 - i]; };
-      // Its place there, and its first and second derivative.
-      from(0) = reach->place[n];
-      from(1) = reach->place[n] + 0.2 * way;
-      from(2) = reach->place[n] + 0.4 * way + 0.05 * turning;
-    }
-    return line;
-  }
-
-  // How the line changes along a band at one of its ends, from three places there. The step is the
-  // one that leaves the least error (Press et al., Numerical Recipes, 3rd edition, 5.7).
-  std::optional<Line> PaceAt(const Band& band, double at) const {
-    const double step =
-        (at > 0.0 ? -1.0 : 1.0) * band.length * std::cbrt(std::numeric_limits<double>::epsilon());
-    const auto here = At(band, at), next = At(band, at + step), third = At(band, at + 2.0 * step);
-    if (!here || !next || !third) return std::nullopt;
-    Line by;
-    for (int i = 0; i < 6; ++i) {
-      by[i] = (0.5 / step) * (4.0 * (*next)[i] - 3.0 * (*here)[i] - (*third)[i]);
-    }
-    return by;
-  }
-
-  std::vector<Band> bands_;
-  double length_ = 0.0;
-  std::vector<Bend> bends_;   // In their order.
-  std::vector<Bend> nearer_;  // The same nearer to the ball, where its lines crowd together.
-  std::vector<Crowd> crowds_;
 };
 
-Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id, bool nearer) {
+// The strip that balls leave all along a `length`; `rolls` if they touch surfaces and no edges.
+template <class Path>
+Result<Surface> StripOf(const Path& path, bool rolls, double tolerance) {
+  const double length = path.length();
+  const std::optional<Arc> first = path.At(0.0);
+  if (!first) return kTooLarge;
+  // Its points are seen from its start: what a weight is off counts as often as they are far.
+  const Vec3 origin = first->centre;
+  bool goes_back = false;
+  constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+  // The weights go with the points, two different ones for each line, and count like a place.
+  const auto rows = [&](double at, std::span<Moving> all) {
+    const Vec3 none{kNone, kNone, kNone};
+    std::fill(all.begin(), all.end(), Moving{none, none});
+    const std::optional<Arc> arc = path.At(at);
+    if (!arc) return;
+    // What goes back by less than the tolerance all along does not count.
+    goes_back = goes_back || (rolls && SlowestPace(*arc) * length < -tolerance);
+    const Line line(*arc, origin);
+    std::copy(line.points.begin(), line.points.end(), all.begin());
+    all.back() = {{line.weights[1], line.weights[2], 0.0},
+                  {line.weights_by[1], line.weights_by[2], 0.0}};
+  };
+  // The weights of a place add up to 0.8 at least, so two halves of 0.4 stay within the tolerance.
+  std::vector<double> tolerances(kAround + 1, 0.4 * tolerance);
+  tolerances.push_back(0.4 * tolerance / (length + first->radius));
+  const auto curves = FitTogether(rows, tolerances, {0.0, length});
+  if (goes_back) return kTooLarge;
+  if (!curves) return curves.error();
+  std::vector<Vec3> points;
+  std::vector<double> weights;
+  for (std::size_t j = 0; j < curves->front().points().size(); ++j) {
+    const Vec3 of = curves->back().points()[j];
+    const Weights own = {1.0, of.x, of.y, of.x, 1.0};
+    for (int i = 0; i <= kAround; ++i) {
+      points.push_back(origin + (1.0 / own[i]) * (*curves)[i].points()[j]);
+      weights.push_back(own[i]);
+    }
+  }
+  const auto around = Basis::Make(kAround, {0, 0, 0, 0, 0, 1, 1, 1, 1, 1});
+  if (!around) return around.error();
+  return Surface::Make(*around, curves->front().basis(), std::move(points), std::move(weights));
+}
+
+Result<Rolled> Leave(const Table& table, const Trip& trip, const std::string& id) {
   Rolled rounding;
-  Loop loop;
-  std::vector<std::array<bool, 2>> all_turns;
-  const auto add = [&](auto path, std::array<bool, 2> turns, bool on_faces) {
-    if (!(path.length() > kOnePlace)) return;
-    all_turns.push_back(turns);
-    loop.Add(std::move(path), on_faces);
+  std::vector<Surface> surfaces;
+  const auto add = [&](const auto& path, std::array<bool, 2> turns,
+                       bool rolls) -> std::optional<Error> {
+    if (!(path.length() > kOnePlace)) return std::nullopt;
+    auto strip = StripOf(path, rolls, table.tolerance());
+    if (!strip) return kTooLarge;
+    surfaces.push_back(*std::move(strip));
+    rounding.turns.push_back(turns);
+    return std::nullopt;
   };
   for (const Stretch& stretch : trip.stretches) {
     const std::vector<Ball>& balls = stretch.balls;
+    std::optional<Error> error;
     if (stretch.turns) {
-      add(Turning(table, stretch), {false, false}, false);
+      error = add(Turning(stretch), {false, false}, false);
     } else if (balls.size() > 1) {
       const std::array<bool, 2> turns{balls[0].touch[1].OnEdge(), balls[0].touch[0].OnEdge()};
-      add(Way(table, balls), turns, !turns[0] && !turns[1]);
+      error = add(Way(table, balls), turns, !turns[0] && !turns[1]);
     }
+    if (error) return *error;
   }
-  if (loop.size() == 0 || !loop.Survey()) return kTooLarge;
-  const auto fitted = loop.Fitted(table.tolerance(), nearer);
-  if (!fitted) return kTooLarge;
-  std::vector<Surface> surfaces;
-  for (const Loop::Piece& piece : *fitted) {
-    surfaces.push_back(piece.surface);
-    rounding.turns.push_back(all_turns[piece.band]);
-  }
+  if (surfaces.empty()) return kTooLarge;
   // Each one starts where the one before it ends, to the last digit.
   for (std::size_t n = 0; n < surfaces.size(); ++n) {
     const Surface& after = surfaces[(n + 1) % surfaces.size()];
-    if (after.u() != surfaces[n].u()) continue;
-    const std::vector<Vec3>& next = after.points();
     std::vector<Vec3> points = surfaces[n].points();
-    std::copy_n(next.begin(), 6, points.end() - 6);
-    auto closing = Surface::Make(surfaces[n].u(), surfaces[n].v(), std::move(points));
+    std::vector<double> weights = surfaces[n].weights();
+    std::copy_n(after.points().begin(), kAround + 1, points.end() - (kAround + 1));
+    std::copy_n(after.weights().begin(), kAround + 1, weights.end() - (kAround + 1));
+    auto closing =
+        Surface::Make(surfaces[n].u(), surfaces[n].v(), std::move(points), std::move(weights));
     if (!closing) return closing.error();
     surfaces[n] = *std::move(closing);
   }
@@ -1321,19 +1114,13 @@ Result<std::vector<Rolled>> Meeting::Round(
     if (trip.stopped) return *trip.stopped;
     trips.emplace_back(s, std::move(trip));
   }
-  // All in the same way: those on both sides of an aircraft are alike.
-  const auto leave = [&](bool nearer) -> Result<std::vector<Rolled>> {
-    std::vector<Rolled> roundings;
-    for (const auto& [s, trip] : trips) {
-      const std::string own = id + "/" + std::to_string(roundings.size() + 1);
-      auto rounding = Leave(tables[s], trip, own, nearer);
-      if (!rounding) return rounding.error();
-      roundings.push_back(*std::move(rounding));
-    }
-    return roundings;
-  };
-  auto roundings = leave(false);
-  return roundings ? std::move(roundings) : leave(true);
+  std::vector<Rolled> roundings;
+  for (const auto& [s, trip] : trips) {
+    auto rounding = Leave(tables[s], trip, id + "/" + std::to_string(roundings.size() + 1));
+    if (!rounding) return rounding.error();
+    roundings.push_back(*std::move(rounding));
+  }
+  return roundings;
 }
 
 }  // namespace setuav::core

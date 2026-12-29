@@ -22,13 +22,9 @@ struct Seam {
 
 // The rounding between two hulls: one patch behind the other, as the part `id`; its component, kind
 // and matrix are left to the caller. `u` runs over it from the second hull to the first one, `v`
-// along it. It starts and ends where a ball on its way around touches them, and leaves both as they
-// bend there, in the mean over as far to both sides as it is wide. So it lies a little farther in
-// than the ball, by 6 % of the radius between two planes that stand square to each other. A hull
-// that bends away more than the ball does is followed as far as that. Where the ball all but stops
-// to turn, as around a sharp nose, the lines that it leaves would run over each other: a patch of
-// its own is there, as far to both sides as the rounding is wide, that leaves all around it as that
-// bends and between has the least change of its bend. The radius holds only nearly on it.
+// along it. It is what a ball on its way around leaves between the two places where it touches
+// them: across it is the arc of a circle of the ball's radius everywhere, and starts and ends along
+// both hulls. How it bends is its own: there the bend has a step.
 struct Rolled {
   Part part;
   // Whether, along the first and along the last `u` of each patch, the ball does not touch a
@@ -61,8 +57,9 @@ class Meeting {
   const std::vector<Seam>& seams() const { return seams_; }
 
   // The roundings of all of them by a ball outside of both hulls, which is smaller near the
-  // `narrowings` of each seam, if there are any. Fails unless it gets around and touches nothing
-  // else on its way.
+  // `narrowings` of each seam, if there are any. Fails unless it gets around, touches nothing
+  // else on its way and goes on all across: around what is sharper than it can follow it would go
+  // back between the two places that it touches, and its line run over itself.
   Result<std::vector<Rolled>> Round(double radius, double tolerance, const std::string& id,
                                     std::span<const std::vector<Narrowing>> narrowings = {}) const;
 
