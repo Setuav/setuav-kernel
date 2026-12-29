@@ -41,6 +41,7 @@ add_library(setuav-kernel-airframe STATIC
   src/airframe/carried.cpp
   src/airframe/course.cpp
   src/airframe/ending.cpp
+  src/airframe/evened.cpp
   src/airframe/host.cpp
   src/airframe/lines_body.cpp
   src/airframe/outline.cpp

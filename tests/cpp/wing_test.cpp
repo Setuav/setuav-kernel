@@ -168,7 +168,7 @@ TEST_CASE("A NACA code that is none is refused") {
   CHECK(Airfoil::Naca("23112"));
 }
 
-TEST_CASE("An airfoil runs through its points, from whichever side they start") {
+TEST_CASE("An airfoil follows its points, from whichever side they start") {
   std::vector<std::array<double, 2>> points;
   const Airfoil naca = Naca("2412");
   for (int i = 20; i >= -20; --i) {
@@ -193,6 +193,45 @@ TEST_CASE("An airfoil runs through its points, from whichever side they start") 
   REQUIRE(closed);
   CHECK(std::abs(closed->At(0.9).value - one->At(0.9).value) <= Rounding(100));
   CHECK_FALSE(Airfoil::Through(std::vector<std::array<double, 2>>(5, {0.0, 0.0})));
+}
+
+TEST_CASE("An airfoil does not ripple with the last digit of its points") {
+  const Airfoil naca = Naca("2412");
+  std::vector<std::array<double, 2>> points;
+  const auto rounded = [](double x) { return std::round(1e4 * x) / 1e4; };
+  for (int i = 35; i >= -35; --i) {
+    const double s = i / 35.0;
+    points.push_back({rounded(s * s), rounded(naca.At(s).value)});
+  }
+  const auto airfoil = Airfoil::Through(points);
+  REQUIRE(airfoil);
+
+  // It bends most at one place of the nose, and less and less from there on.
+  const auto bend = [&](double s) {
+    const double step = 1e-3, way = airfoil->At(s).along;
+    const double turn = (airfoil->At(s + step).along - airfoil->At(s - step).along) / (2.0 * step);
+    return std::abs(2.0 * s * turn - 2.0 * way) / std::pow(std::hypot(2.0 * s, way), 3.0);
+  };
+  int turns = 0;
+  for (int i = -200; i <= 200; ++i) {
+    const double s = 1e-3 * i;
+    turns += bend(s) > bend(s - 1e-3) && bend(s) >= bend(s + 1e-3);
+  }
+  CHECK(turns == 1);
+
+  // It is no farther from any point than it may be.
+  double most = 0.0;
+  for (const auto& [x, z] : points) {
+    double off = 1.0;
+    for (int i = -20000; i <= 20000; ++i) {
+      const double s = 5e-5 * i;
+      off = std::min(off, std::hypot(s * s - x, airfoil->At(s).value - z));
+    }
+    most = std::max(most, off);
+  }
+  CHECK(most <=
+        2.0 *
+            setuav::airframe::kBeside);  // Its chord may begin that much before the foremost point.
 }
 
 TEST_CASE("The nose of an airfoil bends one way wherever its points lie") {

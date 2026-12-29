@@ -593,7 +593,8 @@ void BindWing(nb::module_& m) {
             return OrThrow(Airfoil::Through(own));
           },
           "points"_a,
-          "The smooth one through points that run from the trailing edge around the leading one.")
+          "The one that bends as evenly as it can close to points that run from the trailing edge "
+          "around the leading one: no farther from any than 1/30000 of its chord.")
       .def("shaped", &Airfoil::Shaped, nb::kw_only(), "thickness"_a = 1.0, "camber"_a = 1.0,
            "gap"_a = 0.0,
            "It with its thickness and camber so many times as large, and opened by a gap at the "

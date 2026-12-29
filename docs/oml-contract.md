@@ -81,6 +81,7 @@ Where two parts meet, their joint is `enters`. If it is rounded, the surface of 
 ## 7. Tolerance
 
 - `tolerance`: how far a patch may be from the definition of its shape. Airfoils given by a formula or by points, super-ellipses and lines that are no splines are fitted that closely. It is 0.01 mm unless a project asks for another; every file says which.
+- An airfoil given by points is the one that bends as evenly as it can while it passes no point by more than 1/30000 of its chord, 0.01 mm where that is 300 mm. The points of a file are rounded, and a curve through every one of them shows that as ripples at the nose.
 - Edges that are one have the same degree, knots and control points: bit for bit in one frame. Between two frames they differ by what `double` rounds when the matrices are applied, far less than the 1e-7 mm within which OpenCASCADE takes two points for one.
 - `lands_on`: 0.02 mm.
 

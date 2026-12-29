@@ -6,8 +6,8 @@
 #include <vector>
 
 #include "../core/root.h"
+#include "evened.h"
 #include "jet.h"
-#include "setuav/core/fit.h"
 
 namespace setuav::airframe {
 namespace {
@@ -167,9 +167,9 @@ Result<Airfoil> Airfoil::Through(std::span<const std::array<double, 2>> points) 
                           : FrontOf(*before, *nose, *after);
   const double chord = (*tail)[0] - front.x;
 
-  // Each side from there on: the root of the place, and the height. What does not lead on is left
-  // out, as a point given twice or the line that closes a blunt trailing edge.
-  std::vector<Point> sides[2];
+  // Each side from there on. What does not lead on is left out, as a point given twice or the line
+  // that closes a blunt trailing edge.
+  std::vector<Spot> sides[2];
   double middle[2];  // The mean height of each.
   for (int i = 0; i < 2; ++i) {
     std::vector<Point> side;
@@ -186,25 +186,21 @@ Result<Airfoil> Airfoil::Through(std::span<const std::array<double, 2>> points) 
     const double length = side.back()[0] - front.x;
     middle[i] = 0.0;
     for (const Point& p : side) {
-      sides[i].push_back({std::sqrt((p[0] - front.x) / length), p[1] / chord});
+      const double back = p[0] - front.x;
+      sides[i].push_back({back / chord, p[1] / chord, length / chord, std::sqrt(back / length)});
       middle[i] += p[1] / static_cast<double>(side.size());
     }
   }
   if (middle[0] < middle[1]) std::swap(sides[0], sides[1]);
-  std::vector<double> at;
-  std::vector<Vec3> heights;
+  std::vector<Spot> spots;
   for (auto p = sides[1].rbegin(); p != sides[1].rend(); ++p) {
-    at.push_back(-(*p)[0]);
-    heights.push_back({0.0, (*p)[1], 0.0});
+    spots.push_back(*p);
+    spots.back().at = -p->at;
   }
-  for (const Point& p : sides[0]) {
-    if (p[0] == at.back()) continue;  // The foremost point, if it is that of both.
-    at.push_back(p[0]);
-    heights.push_back({0.0, p[1], 0.0});
+  for (const Spot& p : sides[0]) {
+    if (p.at != spots.back().at) spots.push_back(p);  // The foremost point may be that of both.
   }
-  const auto basis = Basis::Through(std::min<int>(3, static_cast<int>(at.size()) - 1), at);
-  if (!basis) return basis.error();
-  auto curve = Interpolate(*basis, at, heights);
+  auto curve = EvenedOutline(std::move(spots), kBeside);
   if (!curve) return curve.error();
   return Airfoil(*std::move(curve));
 }

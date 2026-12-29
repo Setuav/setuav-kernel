@@ -12,6 +12,11 @@
 
 namespace setuav::airframe {
 
+// How far beside a point of its file an airfoil may pass, as a share of its chord: 0.01 mm where
+// that is 300 mm. The files round to about as much, and a curve through every point shows that as
+// ripples: docs/oml-contract.md, 7.
+constexpr double kBeside = 1.0 / 30000.0;
+
 // A mean line of the NACA airfoils of four and of five digits, and the thickness around it.
 struct NacaForm {
   // The mean line before and behind a place of the chord: how much of 1, x, x² and x³ it has.
@@ -29,8 +34,9 @@ class Airfoil {
  public:
   // That of a NACA code of four or five digits.
   static core::Result<Airfoil> Naca(std::string_view code);
-  // The smooth one through `points`, how far back and how far up each. They run from the trailing
-  // edge around the leading one to the trailing edge, along the upper or the lower side first.
+  // The one that bends as evenly as it can no farther than `kBeside` from `points`, how far back
+  // and how far up each. They run from the trailing edge around the leading one to the trailing
+  // edge, along the upper or the lower side first.
   static core::Result<Airfoil> Through(std::span<const std::array<double, 2>> points);
 
   // It with its thickness and its camber made so many times as large, and then opened evenly from
