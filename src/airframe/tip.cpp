@@ -7,6 +7,7 @@
 
 #include "../core/blossom.h"
 #include "carried.h"
+#include "setuav/airframe/blended_body.h"
 #include "setuav/airframe/wing.h"
 #include "setuav/core/fit.h"
 
@@ -19,42 +20,30 @@ bool IsSkin(const Patch& patch) {
   return patch.surface.u().first() < 0.0;  // Unlike an open trailing edge.
 }
 
-// The section that the skin of a wing starts or ends with, and how fast that and the ends of its
-// chord go there along the span.
+// The section that the skin of a wing starts or ends with, and how fast the ends of its chord go
+// there along the span.
 struct WingEnd {
-  Curve section, change;
+  WingEdge edge;
   Vec3 leading, trailing;
 };
 Result<WingEnd> EndOf(const Part& wing, bool last) {
-  const auto skin = last ? std::find_if(wing.patches.rbegin(), wing.patches.rend(), IsSkin).base()
-                         : std::find_if(wing.patches.begin(), wing.patches.end(), IsSkin);
-  if (skin == (last ? wing.patches.begin() : wing.patches.end())) {
-    return Error{wing.id + " is no lifting surface"};
+  std::optional<double> at;
+  for (const Patch& patch : wing.patches) {
+    if (!IsSkin(patch) || (at && !last)) continue;
+    at = last ? patch.surface.v().last() : patch.surface.v().first();
   }
-  const Surface& surface = last ? std::prev(skin)->surface : skin->surface;
-  const Basis &around = surface.u(), &along = surface.v();
-  if (around.degree() != 3) return Error{wing.id + " is no lifting surface"};
-  // The slope at an end is that between its two rows (Piegl and Tiller, The NURBS Book, 3.3).
-  const int own = last ? along.size() - 1 : 0, next = last ? own - 1 : 1;
-  const double step =
-      last ? along.knots()[own] - along.last() : along.knots()[along.degree() + 1] - along.first();
-  std::vector<Vec3> section, change;
-  for (int i = 0; i < around.size(); ++i) {
-    section.push_back(surface.points()[surface.Index(i, own)]);
-    change.push_back(along.degree() / step *
-                     (surface.points()[surface.Index(i, next)] - section.back()));
-  }
+  if (!at) return Error{wing.id + " is no lifting surface"};
+  auto edge = EdgeOf(wing, *at);
+  if (!edge) return edge.error();
   const auto line = [&](std::string_view name) -> std::optional<Vec3> {
     for (const auto& [own_name, curve] : wing.skeleton.lines) {
-      const double at = last ? curve.basis().last() : curve.basis().first();
-      if (own_name == name) return curve.At(at).first;
+      if (own_name == name) return curve.At(*at).first;
     }
     return std::nullopt;
   };
   const auto leading = line("leading_edge"), trailing = line("trailing_edge");
   if (!leading || !trailing) return Error{wing.id + " has no edges"};
-  return WingEnd{*Curve::Make(around, std::move(section)), *Curve::Make(around, std::move(change)),
-                 *leading, *trailing};
+  return WingEnd{*std::move(edge), *leading, *trailing};
 }
 
 // How far a guide is at one of its ends.
@@ -89,10 +78,10 @@ Result<Around> CarriedFrom(const WingEnd& wing, const GuidesEnd& end) {
   const Vec3 back = end.trailing - end.leading;
   const double size = Dot(end.height, end.height);
   if (!(size > 0.0)) return Error{"The guides give the section of a wing no height"};
-  Around around{wing.section.basis(), {{}}};
+  Around around{wing.edge.section.basis(), {{}}};
   const std::vector<double> squares = SquareOf(around.basis);
   for (std::size_t i = 0; i < squares.size(); ++i) {
-    const Vec3 at = wing.section.points()[i] - (end.leading + squares[i] * back);
+    const Vec3 at = wing.edge.section.points()[i] - (end.leading + squares[i] * back);
     around.heights[0].push_back(Dot(at, end.height) / size);
     if (!(Length(at - around.heights[0].back() * end.height) <= kOnePlace)) {
       return Error{"The guides of a tip or a root do not meet its wing"};
@@ -103,7 +92,7 @@ Result<Around> CarriedFrom(const WingEnd& wing, const GuidesEnd& end) {
 
 // Lets a tip or a root leave its wing without a corner where the airfoil changes along that: adds
 // to `around` how much faster its heights change there than those between guides that are at `end`
-// and go on at `pace`. An open trailing edge stays as far open.
+// and go on at `pace`.
 void AddChange(Around& around, const WingEnd& wing, const GuidesEnd& end, const GuidesEnd& pace) {
   const Vec3 leading = wing.leading, trailing = wing.trailing;
   // How far the wing goes while its guides go on by 1.
@@ -113,12 +102,9 @@ void AddChange(Around& around, const WingEnd& wing, const GuidesEnd& end, const 
   const std::vector<double> squares = SquareOf(around.basis);
   std::vector<double> more;
   for (std::size_t i = 0; i < squares.size(); ++i) {
-    const Vec3 change = wing.change.points()[i] - (leading + squares[i] * (trailing - leading));
+    const Vec3 change = wing.edge.way.points()[i] - (leading + squares[i] * (trailing - leading));
     more.push_back(far * Dot(change, end.height) / size - grows * around.heights[0][i]);
   }
-  const double opens = 0.5 * (more.back() - more.front());
-  const std::vector<double>& t = around.basis.knots();
-  for (std::size_t i = 0; i < more.size(); ++i) more[i] -= opens * t[i + 1] * t[i + 2] * t[i + 3];
   around.heights.push_back(std::move(more));
 }
 
@@ -258,7 +244,7 @@ Result<Part> BuildCarriedTip(const Part& wing, const Guides& guides, const std::
     AddChange(*around, *last, start, PaceAt(guides, guides.leading.basis().first()));
     AddFading(bands.back(), start.height, true);
   }
-  Part part = Assemble(bands, *around, id, {.first = last->section.points()});
+  Part part = Assemble(bands, *around, id, {.first = last->edge.section.points()});
   part.ends = {End::kJoined, End::kFlat};
   part.skeleton.lines = {{"leading_edge", guides.leading}, {"trailing_edge", guides.trailing}};
   return part;
@@ -290,7 +276,7 @@ Result<Part> BuildCarriedRoot(const Part& wing, std::span<const Guides> guides,
     AddChange(*around, *first, end, PaceAt(guides.back(), guides.back().leading.basis().last()));
     AddFading(bands.back(), end.height, false);
   }
-  Part part = Assemble(bands, *around, id, {.last = first->section.points()});
+  Part part = Assemble(bands, *around, id, {.last = first->edge.section.points()});
   part.ends = {End::kFlat, End::kJoined};
   part.skeleton.lines = {{"leading_edge", LineOf(guides, &Guides::leading)},
                          {"trailing_edge", LineOf(guides, &Guides::trailing)}};
@@ -302,7 +288,7 @@ Result<Part> BuildCap(const Part& wing, const Cap& cap, double tolerance, const 
   const auto end = EndOf(wing, true);
   if (!end) return end.error();
   // Both sides of the section from the leading edge on, that with the places above 0 first.
-  const Curve &last = end->section, turned = Turned(last);
+  const Curve &last = end->edge.section, turned = Turned(last);
   std::set<double> places;
   for (const Curve* side : {&last, &turned}) {
     for (double t : side->basis().Breaks()) {

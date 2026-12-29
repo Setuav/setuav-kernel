@@ -609,6 +609,7 @@ Result<WingEdge> EdgeOf(const Part& wing, double v) {
     }
   }
   if (own == nullptr) return Error{"The lifting surface does not reach there"};
+  if (own->u().degree() != 3) return Error{wing.id + " is no lifting surface"};
   const BasisRow row = own->v().At(v, 1);
   std::vector<Vec3> section(own->u().size()), way(own->u().size());
   for (int i = 0; i < own->u().size(); ++i) {
@@ -617,6 +618,13 @@ Result<WingEdge> EdgeOf(const Part& wing, double v) {
       section[i] += row.value[0][k] * point;
       way[i] += row.value[1][k] * point;
     }
+  }
+  // Less a share of what opens the trailing edge that grows like u³, whose control points are the
+  // products of three knots (its blossom).
+  const Vec3 opens = 0.5 * (way.back() - way.front());
+  const std::vector<double>& t = own->u().knots();
+  for (std::size_t i = 0; i < way.size(); ++i) {
+    way[i] = way[i] - (t[i + 1] * t[i + 2] * t[i + 3]) * opens;
   }
   return WingEdge{*Curve::Make(own->u(), std::move(section)),
                   *Curve::Make(own->u(), std::move(way))};

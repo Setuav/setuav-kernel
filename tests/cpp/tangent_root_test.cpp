@@ -78,6 +78,34 @@ TEST_CASE("A place on a tube is found by its length and its angle") {
   CHECK_FALSE(tube->At(601.0, 0.0));
 }
 
+TEST_CASE("A root of a wing whose trailing edge opens does not cross itself there") {
+  const auto tube = Tube();
+  const auto naca = airframe::Airfoil::Naca("2412");
+  REQUIRE(naca);
+  // Closed where it begins: its sides run apart from there, and would cross on the way back.
+  const double opening = naca->At(1.0).value - naca->At(-1.0).value;
+  const airframe::Airfoil closed = naca->Shaped(1.0, 1.0, -opening);
+  REQUIRE(std::abs(closed.At(1.0).value - closed.At(-1.0).value) <= kOnePlace);
+  airframe::Wing shape;
+  shape.sections = {{{200, 70, 0}, {}, 120, closed},
+                    {{220, 300, 0}, {}, 80, closed.Shaped(1.0, 1.0, 0.02)}};
+  const auto wing = airframe::BuildWing(shape, kTolerance, "wing");
+  REQUIRE(wing);
+  const auto on = Standing::Of(*wing, *tube, kHere, kTolerance);
+  REQUIRE(on);
+  const auto root = TangentRoot::Of(*wing, 70.0, tube, kHere, on->footprint(), {});
+  REQUIRE(root);
+  const auto part = root->Build({15, 40, 15, 12}, kTolerance, "root");
+  REQUIRE(part);
+  const Surface& skin = part->patches[0].surface;
+  for (double v : {0.0, 0.02, 0.1, 0.3, 0.6, 1.0}) {
+    for (double from = 0.04; from > 1e-4; from *= 0.5) {
+      const Vec3 above = skin.At(1.0 - from, v).place, below = skin.At(from - 1.0, v).place;
+      CHECK(above.z > below.z);
+    }
+  }
+}
+
 TEST_CASE("A root leaves its wing and lands on its body without a corner") {
   const auto tube = Tube();
   for (double from : {10.0, 70.0}) {

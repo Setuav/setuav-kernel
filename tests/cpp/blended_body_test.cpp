@@ -100,7 +100,10 @@ TEST_CASE("A blended body is as near to its shape as asked and ends as its wing 
       CHECK(Length(skin.At(at, 250.0).place - own.At(its, 250.0).place) <=
             (round ? kTolerance : skin.off().place + own.off().place));
       if (!round) {  // Whose edge is the wing's only as near as asked, its ways around too.
-        CHECK(250.0 * Length(skin.Normal(at, 250.0) - own.Normal(at, 250.0)) <= kTolerance);
+        const Vec3 square = Cross(body.wing.section.At(at).first, body.wing.way.At(at).place);
+        const Vec3 here = skin.Normal(at, 250.0);
+        CHECK(250.0 * Length(Cross(here, square)) <= kTolerance * Length(square));
+        CHECK(Dot(here, own.Normal(at, 250.0)) > 0.0);
       }
       CHECK(Dot(skin.Normal(at, 0.0), {0, 1, 0}) == 0.0);
     }

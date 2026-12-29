@@ -11,7 +11,9 @@
 namespace setuav::airframe {
 
 // A section of a lifting surface, and which way its places go on from there as `v` grows: curves of
-// one basis, which run around it as the patches of the surface do.
+// one basis, which run around it as the patches of the surface do. At the trailing edge both sides
+// go on alike, so that what follows them stays as far open there: where that opens along the
+// surface, they would cross on the way back.
 struct WingEdge {
   core::Curve section, way;
 };
