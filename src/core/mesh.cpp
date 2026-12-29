@@ -350,6 +350,7 @@ Result<Patches> SideBySide(const Part& part) {
     if (strips != patches.strips) return none;
     ++patches.bands;
     start = next(start, ":v1", ":v0");
+    if (start == part.patches[0].id) break;  // It closes on itself.
   }
   if (patches.bands == 0 || !left.empty()) return none;
   return patches;

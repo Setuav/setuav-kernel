@@ -6,8 +6,8 @@
 #include <numbers>
 #include <utility>
 
+#include "../core/placed.h"
 #include "carried.h"
-#include "placed.h"
 #include "setuav/core/fit.h"
 
 namespace setuav::airframe {

@@ -63,7 +63,7 @@ Document Everything() {
           .mirrored = {{"wing-copy", "wing-1", "wing", across}},
           .joints = {SharesEdge{"wing:v0", "wing-copy:v0"},
                      LandsOn{"wing:v0", "body", {{"body/skin", trace}}, 0.02},
-                     Enters{"wing-copy", "body"}, Rounded{"wing", "body", 12.0}}};
+                     LandsOn{"wing:u0", "body", {}, 0.02}, Enters{"wing-copy", "body"}}};
 }
 
 }  // namespace
@@ -116,8 +116,7 @@ TEST_CASE("A document that breaks the contract is not written") {
   CHECK(broken([](Document& d) { d.mirrored[0].mirror_of = "wing-copy"; }));
   CHECK(broken([](Document& d) { d.joints[0] = SharesEdge{"wing:v0", "wing-copy:u0"}; }));
   CHECK(broken([](Document& d) { d.joints[0] = Enters{"wing", "nothing"}; }));
-  CHECK(broken([](Document& d) { d.joints[0] = Rounded{"wing", "body", 0.0}; }));
-  CHECK(broken([](Document& d) { d.joints[0] = LandsOn{"wing:v0", "body", {}, 0.02}; }));
+  CHECK(broken([](Document& d) { d.joints[0] = LandsOn{"wing:v0", "body", {}, -0.02}; }));
   CHECK(broken([](Document& d) {  // A corner within a patch.
     const Basis bent = *Basis::Make(1, {0, 0, 0.5, 1, 1}), line = *Basis::Make(1, {0, 0, 1, 1});
     d.parts[1].patches[0].surface = *Surface::Make(
@@ -146,7 +145,7 @@ TEST_CASE("A file with other text than the contract knows is refused") {
   CHECK(with("\"twist\":-2", "\"twist\":-3"));
   CHECK_FALSE(with("\"twist\":-2", "\"twist\":\"-2\""));
   CHECK_FALSE(with("\"twist\"", "\"twirl\""));
-  CHECK_FALSE(with("\"contract\":1", "\"contract\":2"));
+  CHECK_FALSE(with("\"contract\":2", "\"contract\":3"));
   CHECK_FALSE(with("\"tolerance\":0.01,", ""));
   CHECK_FALSE(with("\"v1\":\"flat\"", "\"v1\":\"round\""));
   CHECK_FALSE(with("\"offset\":0", "\"offset\":4"));
@@ -160,7 +159,7 @@ TEST_CASE("A file with other text than the contract knows is refused") {
   CHECK_FALSE(with("\"size\":[17,4]", "\"size\":[4,17]"));
   const auto wrong = with("\"kind\":\"enters\"", "\"kind\":\"floats\"");
   REQUIRE_FALSE(wrong);
-  CHECK(wrong.error().message == "file.joints[2].kind is no known joint");
+  CHECK(wrong.error().message == "file.joints[3].kind is no known joint");
 }
 
 TEST_CASE("No file whatever does harm") {

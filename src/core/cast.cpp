@@ -39,6 +39,56 @@ bool Passes(const Box& box, Vec3 from, Vec3 way) {
   return first <= last;
 }
 
+bool Overlap(const Box& a, const Box& b) {
+  return std::all_of(std::begin(kAxes), std::end(kAxes), [&](auto axis) {
+    return a.low.*axis <= b.high.*axis && b.low.*axis <= a.high.*axis;
+  });
+}
+
+// How far a place is from a box: 0 within it.
+double Away(const Box& box, Vec3 place) {
+  Vec3 off;
+  for (const auto axis : kAxes) {
+    off.*axis = std::max({box.low.*axis - place.*axis, place.*axis - box.high.*axis, 0.0});
+  }
+  return Length(off);
+}
+
+// Where a triangle is the nearest to a place, by the parts of the way to its second and its third
+// corner, and how far that is.
+struct Beside {
+  double second = 0.0, third = 0.0, far = kEndless;
+};
+Beside NearestOf(const Vec3 (&corners)[3], Vec3 place) {
+  Beside nearest;
+  const auto [a, b, c] = corners;
+  const Vec3 across = Cross(b - a, c - a), off = place - a;
+  const double square = Dot(across, across);
+  if (square > 0.0) {
+    nearest.second = Dot(Cross(off, c - a), across) / square;
+    nearest.third = Dot(Cross(b - a, off), across) / square;
+    if (nearest.second >= 0.0 && nearest.third >= 0.0 && nearest.second + nearest.third <= 1.0) {
+      nearest.far = std::abs(Dot(off, across)) / std::sqrt(square);
+      return nearest;
+    }
+  }
+  for (int side = 0; side < 3; ++side) {
+    const Vec3 from = corners[side], way = corners[(side + 1) % 3] - from;
+    const double length = Dot(way, way);
+    const double part = length > 0.0 ? std::clamp(Dot(place - from, way) / length, 0.0, 1.0) : 0.0;
+    const double far = Length(place - from - part * way);
+    if (!(far < nearest.far)) continue;
+    nearest = {side == 0   ? part
+               : side == 1 ? 1.0 - part
+                           : 0.0,
+               side == 1   ? part
+               : side == 2 ? 1.0 - part
+                           : 0.0,
+               far};
+  }
+  return nearest;
+}
+
 // The numbers that make `a`, `b` and `c` add up to `sum` (Cramer's rule); not finite where these
 // lie in one plane.
 Vec3 Solved(Vec3 a, Vec3 b, Vec3 c, Vec3 sum) {
@@ -169,6 +219,102 @@ std::vector<Hit> Targets::Meet(Vec3 from, Vec3 way) const {
   const auto same = [&](const Hit& a, const Hit& b) { return b.along - a.along <= apart; };
   hits.erase(std::unique(hits.begin(), hits.end(), same), hits.end());
   return hits;
+}
+
+Spot Targets::Cell::At(const int (&triangle)[3], double second, double third) const {
+  // How far on along `u` and `v` a corner is.
+  const auto on = [&](auto number) {
+    return (1.0 - second - third) * number(triangle[0]) + second * number(triangle[1]) +
+           third * number(triangle[2]);
+  };
+  const double across = on([](int corner) { return corner % 2; });
+  const double along = on([](int corner) { return corner / 2; });
+  return {surface, u[0] + across * (u[1] - u[0]), v[0] + along * (v[1] - v[0])};
+}
+
+// A place where a side of a triangle of the one goes through a triangle of the other.
+std::optional<Crossing> Targets::Between(const Cell& cell, const Cell& other) {
+  const auto through = [](const Cell& sides, const Cell& face) -> std::optional<Crossing> {
+    for (const auto& triangle : Cell::kTriangles) {
+      for (int side = 0; side < 3; ++side) {
+        const Vec3 from = sides.corners[triangle[side]];
+        const Vec3 way = sides.corners[triangle[(side + 1) % 3]] - from;
+        for (const auto& facing : Cell::kTriangles) {
+          const Vec3 a = face.corners[facing[0]];
+          const Vec3 at =
+              Solved(face.corners[facing[1]] - a, face.corners[facing[2]] - a, -way, from - a);
+          if (!IsFinite(at) || at.x < 0.0 || at.y < 0.0 || at.x + at.y > 1.0) continue;
+          if (at.z < 0.0 || at.z > 1.0) continue;
+          const double part[3] = {side == 0   ? 1.0 - at.z
+                                  : side == 2 ? at.z
+                                              : 0.0,
+                                  side == 0   ? at.z
+                                  : side == 1 ? 1.0 - at.z
+                                              : 0.0,
+                                  side == 1   ? at.z
+                                  : side == 2 ? 1.0 - at.z
+                                              : 0.0};
+          return Crossing{sides.At(triangle, part[1], part[2]), face.At(facing, at.x, at.y)};
+        }
+      }
+    }
+    return std::nullopt;
+  };
+  if (const auto found = through(cell, other)) return found;
+  if (const auto found = through(other, cell)) return Crossing{found->second, found->first};
+  return std::nullopt;
+}
+
+std::vector<Crossing> Targets::Cross(const Targets& others) const {
+  std::vector<Crossing> all;
+  std::vector<std::pair<std::size_t, std::size_t>> open{{0, 0}};
+  while (!open.empty()) {
+    const auto [own, other] = open.back();
+    open.pop_back();
+    const Node &a = nodes_[own], &b = others.nodes_[other];
+    if (!Overlap(a.box, b.box)) continue;
+    if (a.halves == 0 && b.halves == 0) {
+      if (const auto found = Between(cells_[a.first], others.cells_[b.first])) {
+        all.push_back(*found);
+      }
+      continue;
+    }
+    const bool divide_own = b.halves == 0 || (a.halves > 0 && a.last - a.first > b.last - b.first);
+    for (std::size_t half : {0, 1}) {
+      open.push_back(divide_own ? std::pair{a.halves + half, other}
+                                : std::pair{own, b.halves + half});
+    }
+  }
+  return all;
+}
+
+std::vector<Spot> Targets::Near(Vec3 place, double distance) const {
+  std::vector<Spot> all;
+  std::vector<std::size_t> open{0};
+  while (!open.empty()) {
+    const Node& node = nodes_[open.back()];
+    open.pop_back();
+    if (!(Away(node.box, place) <= distance)) continue;
+    if (node.halves > 0) {
+      open.push_back(node.halves);
+      open.push_back(node.halves + 1);
+      continue;
+    }
+    const Cell& cell = cells_[node.first];
+    Beside nearest;
+    int of = 0;
+    for (int n : {0, 1}) {
+      const auto& [a, b, c] = Cell::kTriangles[n];
+      const Beside one = NearestOf({cell.corners[a], cell.corners[b], cell.corners[c]}, place);
+      if (!(one.far < nearest.far)) continue;
+      nearest = one;
+      of = n;
+    }
+    if (nearest.far <= distance) {
+      all.push_back(cell.At(Cell::kTriangles[of], nearest.second, nearest.third));
+    }
+  }
+  return all;
 }
 
 }  // namespace setuav::core

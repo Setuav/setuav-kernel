@@ -14,6 +14,7 @@ add_executable(core_tests
   json_test.cpp
   line_test.cpp
   mesh_test.cpp
+  rolling_test.cpp
   surface_test.cpp)
 # The JSON reader is no part of the public headers.
 target_include_directories(core_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
@@ -22,6 +23,7 @@ target_link_libraries(core_tests PRIVATE setuav-kernel::core Catch2::Catch2WithM
 add_executable(airframe_tests
   blended_body_test.cpp
   body_test.cpp
+  joint_test.cpp
   lines_body_test.cpp
   tangent_root_test.cpp
   wing_test.cpp)

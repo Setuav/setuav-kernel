@@ -15,7 +15,7 @@
 
 namespace setuav::core {
 
-constexpr int kContract = 1;
+constexpr int kContract = 2;
 // mm; within this OpenCASCADE takes two places for one: docs/oml-contract.md, 7.
 constexpr double kOnePlace = 1e-7;
 
@@ -84,7 +84,7 @@ struct Trace {
 
 struct LandsOn {
   std::string part, host;
-  std::vector<Trace> trace;
+  std::vector<Trace> trace;  // Empty where it is not worked out.
   double within = 0.0;
 };
 
@@ -92,12 +92,7 @@ struct Enters {
   std::string part, host;
 };
 
-struct Rounded {
-  std::string part, host;
-  double radius = 0.0;
-};
-
-using Joint = std::variant<SharesEdge, LandsOn, Enters, Rounded>;
+using Joint = std::variant<SharesEdge, LandsOn, Enters>;
 
 struct Document {
   std::string kernel;  // The version of the kernel that made it.

@@ -1,6 +1,7 @@
 #pragma once
-// Where straight lines meet surfaces.
+// Where straight lines meet surfaces, and where these meet each other.
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "setuav/core/result.h"
@@ -16,11 +17,22 @@ struct Hit {
   SurfacePoint at;
 };
 
+// A place on one of the surfaces.
+struct Spot {
+  std::size_t surface;
+  double u, v;
+};
+
+// About where a surface of one group meets one of another.
+struct Crossing {
+  Spot first, second;
+};
+
 struct Box {
   Vec3 low, high;
 };
 
-// Surfaces that lines are sent at.
+// Surfaces that lines are sent at, or other surfaces.
 class Targets {
  public:
   // Fails like `StepsWithin`; `tolerance` says how fine the squares are that a line is held against
@@ -36,12 +48,25 @@ class Targets {
   // on an edge that two of them share comes once. One that the line only touches may be missing.
   std::vector<Hit> Meet(Vec3 from, Vec3 way) const;
 
+  // One for each two squares that cross, of these and of `others`. Where the surfaces only touch,
+  // or come as near to it as the tolerances, some may be missing and some too many.
+  std::vector<Crossing> Cross(const Targets& others) const;
+
+  // About where each square that is within `distance` of a place is the nearest to it.
+  std::vector<Spot> Near(Vec3 place, double distance) const;
+
  private:
   // A square of one of the surfaces, by the triangles that stand for it.
   struct Cell {
     std::size_t surface;
     double u[2], v[2];
     Vec3 corners[4];  // Along `u` first.
+
+    // Both triangles, by the numbers of their corners.
+    static constexpr int kTriangles[2][3] = {{0, 1, 2}, {3, 2, 1}};
+    // The place on the surface that parts of the way to the second and the third corner of a
+    // triangle stand for.
+    Spot At(const int (&triangle)[3], double second, double third) const;
   };
   // Cells close to each other: the first and the last one, or two halves of them.
   struct Node {
@@ -52,6 +77,7 @@ class Targets {
 
   void Divide(std::size_t node);
   bool Find(const Cell& cell, Vec3 from, Vec3 way, Hit& hit) const;
+  static std::optional<Crossing> Between(const Cell& cell, const Cell& other);
 
   std::vector<Surface> surfaces_;
   std::vector<Cell> cells_;

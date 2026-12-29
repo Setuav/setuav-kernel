@@ -1,0 +1,927 @@
+#include "setuav/core/rolling.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <optional>
+#include <tuple>
+#include <utility>
+
+#include "setuav/core/fit.h"
+
+namespace setuav::core {
+namespace {
+
+const Error kTooLarge{"The radius is too large there"};
+const Error kOpen{"It runs over an open end"};
+const Error kCorner{"It runs into a corner"};
+
+constexpr double kEndless = std::numeric_limits<double>::infinity();
+
+Vec3 Unit(Vec3 a) { return (1.0 / Length(a)) * a; }
+
+// ---- What a ball touches
+
+// A place of a hull that a ball touches: on a surface, by its `u` and `v`; or on a sharp edge, by
+// how far along it is, and by the share of the turn from its surface to the one beyond that the
+// ball has made.
+struct Touch {
+  std::size_t surface = 0;
+  double at[2] = {};
+  int side = -1;    // The edge of the surface, if it is one.
+  Rim beyond = {};  // The same place on the surface beyond it.
+
+  bool OnEdge() const { return side >= 0; }
+  bool IsLike(const Touch& other) const { return surface == other.surface && side == other.side; }
+};
+
+// The place and the way out of the hull there, by both numbers of the touch.
+using Contact = FacePoint;
+
+// How a hull turns at an edge: from the normal of the one surface towards the way that leaves it.
+struct Turn {
+  Vec3 from, to, from_by, to_by;
+  double angle, angle_by;  // Above 0 where the edge stands out.
+};
+
+Turn TurnAt(const RimPoint& rim, int side, const RimPoint& beyond) {
+  const double length = Length(rim.way);
+  const Vec3 along = (1.0 / length) * rim.way;
+  const Vec3 along_by = (1.0 / length) * (rim.bend - Dot(rim.bend, along) * along);
+  // Seen from outside the surface lies to the left of its last `u` and of its first `v`.
+  const double out = side == 1 || side == 2 ? 1.0 : -1.0;
+  Turn turn{rim.normal,  out * Cross(along, rim.normal),
+            rim.turning, out * (Cross(along_by, rim.normal) + Cross(along, rim.turning)),
+            0.0,         0.0};
+  const double pace = Dot(rim.way, beyond.way) / Dot(beyond.way, beyond.way);
+  const Vec3 other = beyond.normal, other_by = pace * beyond.turning;
+  const double x = Dot(other, turn.from), y = Dot(other, turn.to);
+  const double x_by = Dot(other_by, turn.from) + Dot(other, turn.from_by);
+  const double y_by = Dot(other_by, turn.to) + Dot(other, turn.to_by);
+  turn.angle = std::atan2(y, x);
+  turn.angle_by = (x * y_by - y * x_by) / (x * x + y * y);
+  return turn;
+}
+
+Turn TurnOver(const Hull& hull, const Rim& rim, const Rim& beyond) {
+  return TurnAt(AtRim(hull.surface(rim.surface), rim.side, rim.along), rim.side,
+                AtRim(hull.surface(beyond.surface), beyond.side, beyond.along));
+}
+
+Contact Look(const Hull& hull, Touch& touch) {
+  const Surface& surface = hull.surface(touch.surface);
+  if (!touch.OnEdge()) return AtFace(surface, touch.at[0], touch.at[1]);
+  const Basis& basis = AlongOf(surface, touch.side);
+  const double along = std::clamp(touch.at[0], basis.first(), basis.last());
+  const RimPoint rim = AtRim(surface, touch.side, along);
+  Rim& beyond = touch.beyond;
+  const Surface& other = hull.surface(beyond.surface);
+  beyond.along = NearestAlong(other, beyond.side, beyond.along, rim.place);
+  const Turn turn = TurnAt(rim, touch.side, AtRim(other, beyond.side, beyond.along));
+  const double share = touch.at[1], angle = share * turn.angle;
+  const double cosine = std::cos(angle), sine = std::sin(angle);
+  const Vec3 onwards = cosine * turn.to - sine * turn.from;
+  Contact contact{rim.place,
+                  cosine * turn.from + sine * turn.to,
+                  {rim.way, {}},
+                  {cosine * turn.from_by + sine * turn.to_by + (share * turn.angle_by) * onwards,
+                   turn.angle * onwards}};
+  // Beside the edge it goes on straight.
+  contact.place += (touch.at[0] - along) * contact.place_by[0];
+  contact.normal += (touch.at[0] - along) * contact.normal_by[0];
+  return contact;
+}
+
+// From where to where a number of a touch may go.
+std::array<double, 2> Room(const Hull& hull, const Touch& touch, int number) {
+  if (touch.OnEdge() && number == 1) return {0.0, 1.0};
+  const Surface& surface = hull.surface(touch.surface);
+  const Basis& basis = touch.OnEdge() ? AlongOf(surface, touch.side)
+                       : number == 0  ? surface.u()
+                                      : surface.v();
+  return {basis.first(), basis.last()};
+}
+
+// The edge at which the room of a number of a touch ends, the first or the last. What is on an edge
+// comes to where that one starts or ends.
+Rim EndOf(const Hull& hull, const Touch& touch, int number, bool first) {
+  const int last = first ? 0 : 1;
+  if (!touch.OnEdge()) return {touch.surface, 2 * number + last, touch.at[1 - number]};
+  return {touch.surface, (touch.side < 2 ? 2 : 0) + last,
+          AcrossAt(hull.surface(touch.surface), touch.side)};
+}
+
+// The touch on the surface at `rim`, and which of its numbers is at an end there.
+std::pair<Touch, int> OnSurface(const Hull& hull, const Rim& rim) {
+  const double across = AcrossAt(hull.surface(rim.surface), rim.side);
+  if (rim.side < 2) return {{rim.surface, {across, rim.along}}, 0};
+  return {{rim.surface, {rim.along, across}}, 1};
+}
+
+bool IsFirst(const std::array<double, 2>& room, double at) { return at - room[0] < room[1] - at; }
+
+// ---- The ball
+
+using Four = std::array<double, 4>;
+
+// The numbers that make `columns` add up to `sum`, by elimination; not finite where they do not
+// reach it.
+Four Solved(std::array<Four, 4> columns, Four sum) {
+  Four size;
+  for (int k = 0; k < 4; ++k) {
+    double most = 0.0;
+    for (double number : columns[k]) most = std::max(most, std::abs(number));
+    size[k] = 1.0 / most;
+    for (double& number : columns[k]) number *= size[k];
+  }
+  for (int step = 0; step < 4; ++step) {
+    int best = step;
+    for (int row = step + 1; row < 4; ++row) {
+      if (std::abs(columns[step][row]) > std::abs(columns[step][best])) best = row;
+    }
+    for (Four& column : columns) std::swap(column[step], column[best]);
+    std::swap(sum[step], sum[best]);
+    for (int row = step + 1; row < 4; ++row) {
+      const double share = columns[step][row] / columns[step][step];
+      for (int k = step + 1; k < 4; ++k) columns[k][row] -= share * columns[k][step];
+      sum[row] -= share * sum[step];
+    }
+  }
+  for (int step = 3; step >= 0; --step) {
+    for (int k = step + 1; k < 4; ++k) sum[step] -= columns[k][step] * sum[k];
+    sum[step] /= columns[step][step];
+  }
+  for (int k = 0; k < 4; ++k) sum[k] *= size[k];
+  return sum;
+}
+
+bool AreFinite(const Four& numbers) {
+  return std::all_of(numbers.begin(), numbers.end(), [](double n) { return std::isfinite(n); });
+}
+
+// A ball that touches two hulls from outside. One without a size is a place where they meet.
+struct Ball {
+  double radius = 0.0;
+  Touch touch[2];
+  Contact at[2];
+  Vec3 centre;
+
+  double& Number(int k) { return touch[k / 2].at[k % 2]; }
+  double Number(int k) const { return touch[k / 2].at[k % 2]; }
+  // Its centre as a hull has it, and how that moves by a number.
+  Vec3 CentreOf(int n) const { return at[n].place + radius * at[n].normal; }
+  Vec3 CentreBy(int k) const {
+    return at[k / 2].place_by[k % 2] + radius * at[k / 2].normal_by[k % 2];
+  }
+  Vec3 CentreBy(const Four& by) const {
+    return 0.5 *
+           (by[0] * CentreBy(0) + by[1] * CentreBy(1) + by[2] * CentreBy(2) + by[3] * CentreBy(3));
+  }
+  Vec3 PlaceBy(int n, const Four& by) const {
+    return by[2 * n] * at[n].place_by[0] + by[2 * n + 1] * at[n].place_by[1];
+  }
+  Vec3 NormalBy(int n, const Four& by) const {
+    return by[2 * n] * at[n].normal_by[0] + by[2 * n + 1] * at[n].normal_by[1];
+  }
+  // The way along the seam.
+  Vec3 Way() const { return Unit(Cross(at[0].normal, at[1].normal)); }
+};
+
+// What holds a ball besides the hulls: its numbers stay in the plane through `at` that `by` is
+// square to.
+struct Hold {
+  Four by, at;
+};
+// Its centre does not leave the plane square to `way`, as far as that is straight for its numbers.
+Hold Across(const Ball& ball, Vec3 way) {
+  Hold hold;
+  for (int k = 0; k < 4; ++k) {
+    hold.by[k] = 0.5 * Dot(ball.CentreBy(k), way);
+    hold.at[k] = ball.Number(k);
+  }
+  return hold;
+}
+// One of its numbers stays as it is.
+Hold Fixed(const Ball& ball, int k) {
+  Hold hold{};
+  hold.by[k] = 1.0;
+  hold.at[k] = ball.Number(k);
+  return hold;
+}
+
+// How the numbers of a ball change with what is off by `by`: how far its centres are apart, and
+// what holds it.
+Four Change(const Ball& ball, const Hold& hold, const Four& by) {
+  std::array<Four, 4> columns;
+  for (int k = 0; k < 4; ++k) {
+    const Vec3 way = k < 2 ? ball.CentreBy(k) : -ball.CentreBy(k);
+    columns[k] = {way.x, way.y, way.z, hold.by[k]};
+  }
+  return Solved(columns, by);
+}
+
+// How they change for each mm that it rolls along a way.
+Four Rolling(const Ball& ball, Vec3 way) {
+  // What leaves the centres together, by Cramer's rule: it is there even where they do not get on.
+  const Vec3 a = ball.CentreBy(0), b = ball.CentreBy(1), c = ball.CentreBy(2), d = ball.CentreBy(3);
+  const Vec3 first = Cross(a, b), second = Cross(c, d);
+  Four by{Dot(b, second), -Dot(a, second), -Dot(d, first), Dot(c, first)};
+  const double pace = Dot(by[0] * a + by[1] * b, way);
+  for (double& number : by) number /= pace;
+  return by;
+}
+
+// The hulls that balls lie on.
+class Table {
+ public:
+  Table(const std::array<std::shared_ptr<const Hull>, 2>& hulls, double tolerance)
+      : hulls_{hulls[0].get(), hulls[1].get()}, tolerance_(tolerance) {}
+
+  const Hull& hull(int n) const { return *hulls_[n]; }
+  double tolerance() const { return tolerance_; }
+
+  void Look(Ball& ball) const {
+    for (int n : {0, 1}) ball.at[n] = core::Look(*hulls_[n], ball.touch[n]);
+    ball.centre = 0.5 * (ball.CentreOf(0) + ball.CentreOf(1));
+  }
+
+  // The place of a hull, by its number, that a ball holds the most; none if it holds none by more
+  // than `within`.
+  struct Obstacle {
+    int hull;
+    Touch touch;
+  };
+  std::optional<Obstacle> Struck(const Ball& ball, double within) const;
+  // Whether a ball holds a place of a hull, which moves along with it as long as it does.
+  bool Holds(const Ball& ball, Obstacle& obstacle) const;
+
+  bool Settle(Ball& ball, const Hold& hold) const;
+  std::optional<double> Left(const Ball& ball, int k) const;
+  std::optional<Error> Pass(Ball& ball, int k) const;
+  bool Slip(Ball& ball, int k) const;
+
+ private:
+  std::array<const Hull*, 2> hulls_;
+  double tolerance_;
+};
+
+// Newton's steps until the ball touches both hulls, within `kOnePlace`. The first may lead
+// anywhere; from there on each leaves less than half of what was off, or there is no such ball.
+bool Table::Settle(Ball& ball, const Hold& hold) const {
+  const auto off_of = [&](const Ball& b) {
+    const Vec3 apart = b.CentreOf(1) - b.CentreOf(0);
+    double held = 0.0;
+    for (int k = 0; k < 4; ++k) held += hold.by[k] * (hold.at[k] - b.Number(k));
+    return Four{apart.x, apart.y, apart.z, held};
+  };
+  const auto length = [](const Four& f) { return std::hypot(std::hypot(f[0], f[1], f[2]), f[3]); };
+  Four off = off_of(ball);
+  double left = length(off);
+  for (bool first = true; left > 0.0; first = false) {
+    const Four step = Change(ball, hold, off);
+    if (!AreFinite(step)) return false;
+    Ball next = ball;
+    for (int k = 0; k < 4; ++k) next.Number(k) += step[k];
+    Look(next);
+    const Four after = off_of(next);
+    const double far = length(after);
+    if (!std::isfinite(far)) return false;
+    const bool comes_nearer = far < 0.5 * left;
+    if (first || far < left) {
+      ball = next;
+      off = after;
+      left = far;
+    }
+    if (!first && !comes_nearer) break;
+  }
+  return left <= kOnePlace;
+}
+
+// The end of its room that a number of the ball has left by more than `kOnePlace`.
+std::optional<double> Table::Left(const Ball& ball, int k) const {
+  const auto [low, high] = Room(*hulls_[k / 2], ball.touch[k / 2], k % 2);
+  const double at = ball.Number(k), end = std::clamp(at, low, high);
+  if (std::abs(at - end) * Length(ball.CentreBy(k)) <= kOnePlace) return std::nullopt;
+  return end;
+}
+
+// Has the ball, a number of which is at an end of its room, touch what lies beyond that.
+std::optional<Error> Table::Pass(Ball& ball, int k) const {
+  const Hull& hull = *hulls_[k / 2];
+  Touch& touch = ball.touch[k / 2];
+  int number = k % 2;
+  const bool first = IsFirst(Room(hull, touch, number), touch.at[number]);
+  if (touch.OnEdge() && number == 1) {
+    const Rim rim = first ? Rim{touch.surface, touch.side, touch.at[0]} : touch.beyond;
+    std::tie(touch, number) = OnSurface(hull, rim);
+  } else {
+    const Rim rim = EndOf(hull, touch, number, first);
+    const auto beyond = hull.Beyond(rim);
+    if (!beyond) return kOpen;
+    if (touch.OnEdge()) {
+      // The surface goes on there with another one, and its edge with an edge of that.
+      const auto [next, across] = OnSurface(hull, *beyond);
+      const int along = 1 - across;
+      const Rim edge = EndOf(hull, next, along, IsFirst(Room(hull, next, along), next.at[along]));
+      const auto other = hull.Beyond(edge);
+      if (!other) return kOpen;
+      touch = {edge.surface, {edge.along, touch.at[1]}, edge.side, *other};
+    } else {
+      const double angle = TurnOver(hull, rim, *beyond).angle;
+      if (std::abs(angle) * ball.radius <= tolerance_) {
+        std::tie(touch, number) = OnSurface(hull, *beyond);
+      } else if (angle > 0.0) {
+        touch = {rim.surface, {rim.along, 0.0}, rim.side, *beyond};
+        number = 1;
+      } else {
+        return kCorner;
+      }
+    }
+  }
+  const Vec3 centre = ball.centre;
+  Look(ball);
+  if (!Settle(ball, Fixed(ball, k / 2 * 2 + number))) return kTooLarge;
+  // The places of two edges that are one may be twice the tolerance apart, and what turns by less
+  // than that may move it by once more.
+  if (!(Length(ball.centre - centre) <= 3.0 * tolerance_)) return kCorner;
+  return std::nullopt;
+}
+
+// Has the ball, a number of which has left its room, touch the surface that goes on smoothly there.
+bool Table::Slip(Ball& ball, int k) const {
+  const Hull& hull = *hulls_[k / 2];
+  Touch& touch = ball.touch[k / 2];
+  const auto end = Left(ball, k);
+  if (!end || touch.OnEdge()) return false;
+  const Vec3 left = (ball.Number(k) - *end) * ball.at[k / 2].place_by[k % 2];
+  const Rim rim = EndOf(hull, touch, k % 2, IsFirst(Room(hull, touch, k % 2), *end));
+  const auto beyond = hull.Beyond(rim);
+  if (!beyond) return false;
+  if (!(std::abs(TurnOver(hull, rim, *beyond).angle) * ball.radius <= tolerance_)) return false;
+  touch = OnSurface(hull, *beyond).first;
+  const FacePoint at = AtFace(hull.surface(touch.surface), touch.at[0], touch.at[1]);
+  const Vec3 &u = at.place_by[0], &v = at.place_by[1];
+  const double uu = Dot(u, u), uv = Dot(u, v), vv = Dot(v, v), per = 1.0 / (uu * vv - uv * uv);
+  touch.at[0] += per * (vv * Dot(left, u) - uv * Dot(left, v));
+  touch.at[1] += per * (uu * Dot(left, v) - uv * Dot(left, u));
+  Look(ball);
+  return IsFinite(ball.centre);
+}
+
+std::optional<Table::Obstacle> Table::Struck(const Ball& ball, double within) const {
+  std::optional<Obstacle> struck;
+  double nearest = ball.radius - within;
+  for (int n : {0, 1}) {
+    const Hull& hull = *hulls_[n];
+    for (const Spot& spot : hull.targets().Near(ball.centre, ball.radius + hull.fineness())) {
+      const Surface& surface = hull.surface(spot.surface);
+      const auto [u, v] = NearestOn(surface, {spot.u, spot.v}, ball.centre);
+      const Vec3 out = ball.centre - surface.At(u, v).place;
+      const double far = Length(out);
+      if (!(far < nearest)) continue;
+      nearest = far;
+      struck = Obstacle{n, {spot.surface, {u, v}}};
+      // Beside its normal there is an edge that stands out.
+      const auto out_of = [&](Vec3 normal) {
+        return std::atan2(Length(Cross(normal, out)), Dot(normal, out));
+      };
+      if (out_of(surface.Normal(u, v)) * ball.radius <= tolerance_) continue;
+      for (int side = 0; side < 4; ++side) {
+        if ((side < 2 ? u : v) != AcrossAt(surface, side)) continue;
+        const Rim rim{spot.surface, side, side < 2 ? v : u};
+        const auto beyond = hull.Beyond(rim);
+        if (!beyond) continue;
+        const Turn turn = TurnOver(hull, rim, *beyond);
+        const double share = std::atan2(Dot(out, turn.to), Dot(out, turn.from)) / turn.angle;
+        if (!(turn.angle > 0.0 && share >= 0.0 && share <= 1.0)) continue;
+        struck->touch = {rim.surface, {rim.along, share}, side, *beyond};
+        break;
+      }
+    }
+  }
+  return struck;
+}
+
+bool Table::Holds(const Ball& ball, Obstacle& obstacle) const {
+  Touch touch = obstacle.touch;
+  const Surface& surface = hulls_[obstacle.hull]->surface(touch.surface);
+  Vec3 place;
+  if (touch.OnEdge()) {
+    touch.at[0] = NearestAlong(surface, touch.side, touch.at[0], ball.centre);
+    place = AtRim(surface, touch.side, touch.at[0]).place;
+  } else {
+    const auto [u, v] = NearestOn(surface, {touch.at[0], touch.at[1]}, ball.centre);
+    touch.at[0] = u;
+    touch.at[1] = v;
+    place = surface.At(u, v).place;
+  }
+  if (!(Length(ball.centre - place) < ball.radius - 2.0 * kOnePlace)) return false;
+  obstacle.touch = touch;
+  return true;
+}
+
+// ---- Its way
+
+// How far a ball is from where one that rolled a way of `far` from `from` on was expected.
+double OffTheWay(const Ball& from, const Four& by, Vec3 centre, double far, const Ball& to) {
+  double off = Length(to.centre - centre);
+  for (int n : {0, 1}) {
+    off = std::max(off, Length(to.at[n].place - from.at[n].place - far * from.PlaceBy(n, by)));
+  }
+  return off;
+}
+
+// Balls one after the other that touch the same; or two in the same place, the second of which
+// touches one of the hulls elsewhere.
+struct Stretch {
+  std::vector<Ball> balls;
+  std::optional<int> turns = std::nullopt;  // The number of that hull.
+};
+
+struct Trip {
+  std::vector<Stretch> stretches;
+  std::optional<Error> stopped;  // Why it does not come back to its start.
+};
+
+double AwayFrom(Vec3 from, Vec3 to, Vec3 place) {
+  const Vec3 way = to - from;
+  const double square = Dot(way, way);
+  const double part = square > 0.0 ? std::clamp(Dot(place - from, way) / square, 0.0, 1.0) : 0.0;
+  return Length(place - from - part * way);
+}
+
+bool Passes(const Trip& trip, Vec3 place, double within) {
+  for (const Stretch& stretch : trip.stretches) {
+    const std::vector<Ball>& balls = stretch.balls;
+    for (std::size_t i = 0; i + 1 < balls.size(); ++i) {
+      if (AwayFrom(balls[i].centre, balls[i + 1].centre, place) <= within) return true;
+    }
+  }
+  return false;
+}
+
+// Takes the ball at the end of a trip back to where it came upon an obstacle, and has it go on from
+// there touching that.
+std::optional<Error> TurnTo(const Table& table, Trip& trip, Table::Obstacle obstacle,
+                            double ahead) {
+  std::vector<Stretch>& stretches = trip.stretches;
+  Ball ball = stretches.back().balls.back();
+  while (table.Holds(stretches.back().balls.back(), obstacle)) {
+    std::vector<Ball>& balls = stretches.back().balls;
+    ball = balls.back();
+    balls.pop_back();
+    if (!balls.empty() && !stretches.back().turns) continue;
+    stretches.pop_back();
+    if (stretches.empty()) return kTooLarge;
+  }
+  const Ball last = stretches.back().balls.back();
+  const Vec3 on = ball.centre - last.centre;
+  const double far = Length(on);
+  if (far > kOnePlace && ball.touch[0].IsLike(last.touch[0]) &&
+      ball.touch[1].IsLike(last.touch[1])) {
+    // Between the last ball that is clear of it and the first one that is not, by halves.
+    const Ball first = ball;
+    double low = 0.0, high = 1.0;
+    while ((high - low) * far > kOnePlace) {
+      const double part = 0.5 * (low + high);
+      Ball half = last;
+      for (int k = 0; k < 4; ++k) half.Number(k) += part * (first.Number(k) - last.Number(k));
+      table.Look(half);
+      if (!table.Settle(half, Across(half, (1.0 / far) * on))) return kTooLarge;
+      if (table.Holds(half, obstacle)) {
+        ball = half;
+        high = part;
+      } else {
+        low = part;
+      }
+    }
+    stretches.back().balls.push_back(ball);
+  }
+  Ball turned = ball;
+  turned.touch[obstacle.hull] = obstacle.touch;
+  table.Look(turned);
+  if (!table.Settle(turned, Across(turned, ball.Way()))) return kTooLarge;
+  if (!(Length(turned.centre - ball.centre) <= table.tolerance())) return kTooLarge;
+  // It gets stuck if going on leads back into what it has touched.
+  if (!(ahead * Dot(turned.Way(), ball.at[obstacle.hull].normal) > 0.0)) return kTooLarge;
+  stretches.push_back({{ball, turned}, obstacle.hull});
+  stretches.push_back({{turned}});
+  return std::nullopt;
+}
+
+// Rolls a ball on from `start`, back to there or until it cannot go on; `ahead` is 1 or -1. Each
+// step is as long as the ball gets, straight on, to where it is expected.
+Trip Follow(const Table& table, const Ball& start, double ahead) {
+  const double tolerance = table.tolerance();
+  Trip trip{{{{start}}}, std::nullopt};
+  Ball ball = start;
+  const Box box = table.hull(0).targets().Around();
+  double far = Length(box.high - box.low);
+  bool left = false;              // Whether it has been away from its start.
+  std::vector<Ball> without_way;  // As it has been since it last moved.
+  while (true) {
+    const Vec3 way = ahead * ball.Way();
+    const Four by = Rolling(ball, way);
+    Ball next;
+    double off = 0.0;
+    std::optional<int> leaves;
+    std::optional<Table::Obstacle> struck;
+    for (bool first = true;; first = false) {
+      if (!AreFinite(by) || far <= kOnePlace) {
+        trip.stopped = kTooLarge;
+        return trip;
+      }
+      const Vec3 centre = ball.centre + far * way;
+      next = ball;
+      for (int k = 0; k < 4; ++k) next.Number(k) += far * by[k];
+      table.Look(next);
+      bool found = table.Settle(next, Across(next, way));
+      off = found ? OffTheWay(ball, by, centre, far, next) : kEndless;
+      found = off <= tolerance;
+      // The first of the ends that it has come to on the way.
+      leaves = std::nullopt;
+      double nearest = kEndless;
+      const Ball beyond = next;
+      for (int k = 0; k < 4 && found; ++k) {
+        const auto end = table.Left(beyond, k);
+        if (!end) continue;
+        const double part = (*end - ball.Number(k)) / (beyond.Number(k) - ball.Number(k));
+        Ball there = ball;
+        for (int i = 0; i < 4; ++i) there.Number(i) += part * (beyond.Number(i) - ball.Number(i));
+        there.Number(k) = *end;
+        table.Look(there);
+        found = table.Settle(there, Fixed(there, k));
+        const double along = Dot(there.centre - ball.centre, way);
+        if (!found || !(along < nearest)) continue;
+        nearest = along;
+        leaves = k;
+        next = there;
+      }
+      if (found) break;
+      // In a hollow too narrow for it a ball that touches the bottom gets stuck: it has come upon
+      // the other side of that before, if ever so little.
+      if (first && ball.radius > 0.0) struck = table.Struck(ball, 2.0 * kOnePlace);
+      if (struck) break;
+      far *= 0.5;
+    }
+    if (!struck) {
+      if (left && ball.touch[0].IsLike(start.touch[0]) && ball.touch[1].IsLike(start.touch[1]) &&
+          AwayFrom(ball.centre, next.centre, start.centre) <= tolerance) {
+        trip.stretches.back().balls.push_back(start);
+        break;
+      }
+      if (Length(next.centre - ball.centre) > kOnePlace) without_way.clear();
+      trip.stretches.back().balls.push_back(next);
+      left = left || Length(next.centre - start.centre) > 2.0 * tolerance;
+      ball = next;
+      if (ball.radius > 0.0) struck = table.Struck(ball, tolerance);
+    }
+    if (struck) {
+      trip.stopped = TurnTo(table, trip, *struck, ahead);
+      if (trip.stopped) return trip;
+      ball = trip.stretches.back().balls.back();
+      continue;
+    }
+    if (!leaves) {
+      // It bends away with the square of the step.
+      if (off <= 0.25 * tolerance) far *= 2.0;
+      continue;
+    }
+    trip.stopped = table.Pass(ball, *leaves);
+    const bool again = std::any_of(without_way.begin(), without_way.end(), [&](const Ball& was) {
+      bool like = ball.touch[0].IsLike(was.touch[0]) && ball.touch[1].IsLike(was.touch[1]);
+      for (int k = 0; k < 4; ++k) {
+        const double moved = (ball.Number(k) - was.Number(k)) * Length(ball.CentreBy(k));
+        like = like && std::abs(moved) <= 2.0 * kOnePlace;
+      }
+      return like;
+    });
+    if (again && !trip.stopped) trip.stopped = kCorner;
+    if (trip.stopped) return trip;
+    without_way.push_back(ball);
+    trip.stretches.push_back({{ball}});
+  }
+  // It has started anywhere: the last stretch goes on with the first one.
+  if (trip.stretches.size() > 1) {
+    std::vector<Ball>& last = trip.stretches.back().balls;
+    std::vector<Ball>& first = trip.stretches.front().balls;
+    last.insert(last.end(), first.begin() + 1, first.end());
+    first = std::move(last);
+    trip.stretches.pop_back();
+  }
+  return trip;
+}
+
+// Lets a ball without a size grow where it is, along the plane that is square to its way.
+std::optional<Ball> Grown(const Table& table, Ball ball, double radius) {
+  const Vec3 way = ball.Way();
+  double more = radius;
+  while (ball.radius < radius) {
+    more = std::min(more, radius - ball.radius);
+    if (ball.radius + more == ball.radius) return std::nullopt;
+    const Vec3 apart = ball.at[1].normal - ball.at[0].normal;
+    const Vec3 both = 0.5 * (ball.at[0].normal + ball.at[1].normal);
+    const Four by = Change(ball, Across(ball, way), {apart.x, apart.y, apart.z, -Dot(both, way)});
+    if (!AreFinite(by)) return std::nullopt;
+    const Vec3 centre = both + ball.CentreBy(by);
+    Ball next = ball;
+    next.radius += more;
+    for (int k = 0; k < 4; ++k) next.Number(k) += more * by[k];
+    table.Look(next);
+    const double off = table.Settle(next, Across(next, way))
+                           ? OffTheWay(ball, by, ball.centre + more * centre, more, next)
+                           : kEndless;
+    if (!(off <= table.tolerance())) {
+      more *= 0.5;
+      continue;
+    }
+    for (int k = 0; k < 4; ++k) {
+      if (!table.Left(next, k)) continue;
+      if (!table.Slip(next, k) || !table.Settle(next, Across(next, way))) return std::nullopt;
+    }
+    ball = next;
+    if (off <= 0.25 * table.tolerance()) more *= 2.0;
+  }
+  for (int k = 0; k < 4; ++k) {
+    if (table.Left(ball, k)) return std::nullopt;
+  }
+  if (table.Struck(ball, 2.0 * kOnePlace)) return std::nullopt;
+  return ball;
+}
+
+// ---- What it leaves
+
+// Where a ball is, the ways from there to the places where it touches the second hull and the first
+// one, of length 1, and how all of these move.
+struct Arc {
+  Vec3 centre, centre_by, second, first, second_by, first_by;
+};
+
+// Balls all along a stretch.
+class Way {
+ public:
+  Way(const Table& table, const std::vector<Ball>& balls) : table_(table), balls_(balls) {
+    for (std::size_t i = 0; i < balls_.size(); ++i) {
+      const Ball& ball = balls_[i];
+      onwards_.push_back(Rolling(ball, ball.Way()));
+      // It counts how far the ball goes together with both places that it touches: at an edge one
+      // of these may stay, and beside it the ball may.
+      const double pace = Length(ball.CentreBy(onwards_[i]), ball.PlaceBy(0, onwards_[i]),
+                                 ball.PlaceBy(1, onwards_[i]));
+      for (double& number : onwards_[i]) number /= pace;
+      if (i == 0) continue;
+      const Ball& last = balls_[i - 1];
+      at_.push_back(at_.back() + Length(ball.centre - last.centre,
+                                        ball.at[0].place - last.at[0].place,
+                                        ball.at[1].place - last.at[1].place));
+    }
+  }
+
+  double length() const { return at_.back(); }
+
+  std::optional<Arc> At(double at) const {
+    const auto after = std::upper_bound(at_.begin() + 1, at_.end() - 1, at);
+    const std::size_t i = static_cast<std::size_t>(after - at_.begin()) - 1;
+    const double length = at_[i + 1] - at_[i], s = (at - at_[i]) / length;
+    // The cubic polynomial with these ends and these slopes there.
+    const Ball &a = balls_[i], &b = balls_[i + 1];
+    Ball ball = a;
+    Four by;
+    for (int k = 0; k < 4; ++k) {
+      const double from = onwards_[i][k], to = onwards_[i + 1][k];
+      const double way = (b.Number(k) - a.Number(k)) / length;
+      ball.Number(k) +=
+          length * s * (from + s * (3.0 * way - 2.0 * from - to + s * (from + to - 2.0 * way)));
+      by[k] = from + s * (2.0 * (3.0 * way - 2.0 * from - to) + 3.0 * s * (from + to - 2.0 * way));
+    }
+    table_.Look(ball);
+    // It stays square to how it moves, all three places of it together.
+    Hold hold;
+    const Vec3 centre = ball.CentreBy(by), places[] = {ball.PlaceBy(0, by), ball.PlaceBy(1, by)};
+    double pace = 0.0;
+    for (int k = 0; k < 4; ++k) {
+      hold.by[k] =
+          0.5 * Dot(ball.CentreBy(k), centre) + Dot(ball.at[k / 2].place_by[k % 2], places[k / 2]);
+      hold.at[k] = ball.Number(k);
+      pace += hold.by[k] * by[k];
+    }
+    if (!table_.Settle(ball, hold)) return std::nullopt;
+    by = Change(ball, hold, {0.0, 0.0, 0.0, pace});
+    return Arc{ball.centre,        ball.CentreBy(by),     -ball.at[1].normal,
+               -ball.at[0].normal, -ball.NormalBy(1, by), -ball.NormalBy(0, by)};
+  }
+
+ private:
+  static double Length(Vec3 a, Vec3 b, Vec3 c) {
+    return std::hypot(core::Length(a), core::Length(b), core::Length(c));
+  }
+
+  const Table& table_;
+  const std::vector<Ball>& balls_;
+  std::vector<double> at_{0.0};
+  std::vector<Four> onwards_;
+};
+
+// The same for a ball that turns on the spot between two places of a hull.
+class Turning {
+ public:
+  explicit Turning(const Stretch& stretch) : ball_(stretch.balls[0]), hull_(*stretch.turns) {
+    const Vec3 from = ball_.at[hull_].normal, to = stretch.balls[1].at[hull_].normal;
+    const Vec3 across = Cross(from, to);
+    angle_ = std::atan2(Length(across), Dot(from, to));
+    aside_ = Unit(Cross(across, from));
+  }
+
+  double length() const { return ball_.radius * angle_; }
+
+  Arc At(double at) const {
+    const double angle = at / ball_.radius;
+    const Vec3 from = ball_.at[hull_].normal;
+    const Vec3 normal = std::cos(angle) * from + std::sin(angle) * aside_;
+    const Vec3 by = (1.0 / ball_.radius) * (std::cos(angle) * aside_ - std::sin(angle) * from);
+    Arc arc{ball_.centre, {}, -ball_.at[1].normal, -ball_.at[0].normal, {}, {}};
+    (hull_ == 1 ? arc.second : arc.first) = -normal;
+    (hull_ == 1 ? arc.second_by : arc.first_by) = -by;
+    return arc;
+  }
+
+ private:
+  const Ball& ball_;
+  int hull_;
+  double angle_;
+  Vec3 aside_;
+};
+
+// The line that a ball leaves between the two places that it touches, from the second hull to the
+// first.
+Section LineOf(const std::optional<Arc>& arc, double radius) {
+  constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+  const Vec3 none{kNone, kNone, kNone};
+  if (!arc) {
+    return [none](std::size_t, double) { return SurfacePoint{none, none, none, none, none, none}; };
+  }
+  const Vec3 a = arc->second, b = arc->first, a_by = arc->second_by, b_by = arc->first_by;
+  const double cosine = Dot(a, b), sine = Length(Cross(a, b)), angle = std::atan2(sine, cosine);
+  const double angle_by = -(Dot(a_by, b) + Dot(a, b_by)) / sine;
+  return [=, centre = arc->centre, centre_by = arc->centre_by](std::size_t, double u) {
+    const double before = (1.0 - u) * angle, after = u * angle;
+    const double per = radius / sine;
+    const Vec3 out = per * (std::sin(before) * a + std::sin(after) * b);
+    const Vec3 along = (per * angle) * (std::cos(after) * b - std::cos(before) * a);
+    const Vec3 moved =
+        per * (std::sin(before) * a_by + std::sin(after) * b_by +
+               angle_by * (((1.0 - u) * std::cos(before)) * a + (u * std::cos(after)) * b)) -
+        (angle_by * cosine / sine) * out;
+    return SurfacePoint{centre + out, along, centre_by + moved, none, none, none};
+  };
+}
+
+Result<Rolled> Leave(const Table& table, const Trip& trip, double radius, const std::string& id) {
+  Rolled rounding;
+  std::vector<std::function<std::optional<Arc>(double)>> ways;
+  std::vector<Band> bands;
+  const auto add = [&](auto way, std::array<bool, 2> turns) {
+    if (!(way.length() > kOnePlace)) return;
+    bands.push_back({{0.0, way.length()}});
+    rounding.turns.push_back(turns);
+    ways.push_back([way = std::move(way)](double at) { return std::optional<Arc>(way.At(at)); });
+  };
+  for (const Stretch& stretch : trip.stretches) {
+    const std::vector<Ball>& balls = stretch.balls;
+    if (stretch.turns) {
+      add(Turning(stretch), {false, false});
+    } else if (balls.size() > 1) {
+      add(Way(table, balls), {balls[0].touch[1].OnEdge(), balls[0].touch[0].OnEdge()});
+    }
+  }
+  if (ways.empty()) return kTooLarge;
+  auto surfaces = FitPatches(
+      {{0.0, 1.0}}, bands,
+      [&](std::size_t band, double v) { return LineOf(ways[band](v), radius); }, table.tolerance());
+  if (!surfaces) return kTooLarge;
+
+  // It ends where it starts.
+  const Surface& first = surfaces->front();
+  Surface& last = (*surfaces).back();
+  std::vector<Vec3> points = last.points();
+  const auto count = static_cast<std::ptrdiff_t>(last.u().size());
+  std::copy_n(first.points().begin(), count, points.end() - count);
+  auto closing = Surface::Make(last.u(), last.v(), std::move(points));
+  if (!closing) return closing.error();
+  last = *std::move(closing);
+
+  Part& part = rounding.part;
+  part.id = id;
+  part.ends = {End::kJoined, End::kJoined};
+  for (std::size_t n = 0; n < surfaces->size(); ++n) {
+    part.patches.push_back({id + "/skin/" + std::to_string(n), std::move((*surfaces)[n])});
+  }
+  for (std::size_t n = 0; n < part.patches.size(); ++n) {
+    const Patch& next = part.patches[(n + 1) % part.patches.size()];
+    part.edges.push_back({{part.patches[n].id + ":v1", next.id + ":v0"}, false});
+  }
+  return rounding;
+}
+
+}  // namespace
+
+Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<const Hull> second,
+                            double tolerance) {
+  Meeting meeting(std::move(first), std::move(second));
+  const Table table(meeting.hulls_, tolerance);
+  std::vector<Trip> trips;
+  for (const Crossing& crossing : table.hull(0).targets().Cross(table.hull(1).targets())) {
+    Ball ball;
+    ball.touch[0] = {crossing.first.surface, {crossing.first.u, crossing.first.v}};
+    ball.touch[1] = {crossing.second.surface, {crossing.second.u, crossing.second.v}};
+    table.Look(ball);
+    // Two triangles may cross where the surfaces do not, and those beside them where they do.
+    if (!table.Settle(ball, Across(ball, ball.Way()))) continue;
+    bool inside = true;
+    for (int k = 0; k < 4; ++k) inside = inside && !table.Left(ball, k);
+    if (!inside) continue;
+    if (std::any_of(trips.begin(), trips.end(),
+                    [&](const Trip& trip) { return Passes(trip, ball.centre, 2.0 * tolerance); })) {
+      continue;
+    }
+    Trip trip = Follow(table, ball, 1.0);
+    if (trip.stopped && trip.stopped->message != kOpen.message) return *trip.stopped;
+    if (trip.stopped) {
+      Trip back = Follow(table, ball, -1.0);
+      if (!back.stopped || back.stopped->message != kOpen.message) {
+        return back.stopped.value_or(kCorner);
+      }
+      for (Stretch& stretch : back.stretches) {
+        std::reverse(stretch.balls.begin(), stretch.balls.end());
+      }
+      std::reverse(back.stretches.begin(), back.stretches.end());
+      back.stretches.insert(back.stretches.end(), trip.stretches.begin(), trip.stretches.end());
+      back.stopped = kOpen;
+      trip = std::move(back);
+    }
+    trips.push_back(std::move(trip));
+  }
+  for (const Trip& trip : trips) {
+    Seam seam{{}, !trip.stopped};
+    std::vector<Start> starts;
+    for (const Stretch& stretch : trip.stretches) {
+      const Ball* last = nullptr;
+      for (const Ball& ball : stretch.balls) {
+        if (last) {
+          Start start{{ball.touch[0].surface, ball.touch[1].surface}, {}};
+          for (int k = 0; k < 4; ++k) start.numbers[k] = 0.5 * (last->Number(k) + ball.Number(k));
+          starts.push_back(start);
+        }
+        last = &ball;
+        if (!seam.places.empty() && Length(ball.centre - seam.places.back()) <= kOnePlace) continue;
+        seam.places.push_back(ball.centre);
+      }
+    }
+    meeting.seams_.push_back(std::move(seam));
+    meeting.starts_.push_back(std::move(starts));
+  }
+  return meeting;
+}
+
+Result<std::vector<Rolled>> Meeting::Round(double radius, double tolerance,
+                                           const std::string& id) const {
+  if (!(radius > 0.0)) return Error{"There is no such radius"};
+  const Table table(hulls_, tolerance);
+  std::vector<Trip> trips;
+  for (std::size_t s = 0; s < seams_.size(); ++s) {
+    if (!seams_[s].closed) return kOpen;
+    // From the middle on, and then between those that were tried: beside an edge or where the hulls
+    // bend a ball may not find its way.
+    const std::vector<Start>& starts = starts_[s];
+    std::optional<Ball> ball;
+    for (std::size_t step = std::bit_ceil(starts.size() + 1); step > 1 && !ball; step /= 2) {
+      for (std::size_t i = step / 2; i <= starts.size() && !ball; i += step) {
+        Ball small;
+        for (int n : {0, 1}) small.touch[n].surface = starts[i - 1].surface[n];
+        for (int k = 0; k < 4; ++k) small.Number(k) = starts[i - 1].numbers[k];
+        table.Look(small);
+        if (table.Settle(small, Across(small, small.Way()))) ball = Grown(table, small, radius);
+      }
+    }
+    if (!ball) return kTooLarge;
+    if (std::any_of(trips.begin(), trips.end(), [&](const Trip& trip) {
+          return Passes(trip, ball->centre, 2.0 * tolerance);
+        })) {
+      continue;
+    }
+    Trip trip = Follow(table, *ball, 1.0);
+    if (trip.stopped) return *trip.stopped;
+    trips.push_back(std::move(trip));
+  }
+  std::vector<Rolled> roundings;
+  for (const Trip& trip : trips) {
+    auto rounding = Leave(table, trip, radius, id + "/" + std::to_string(roundings.size() + 1));
+    if (!rounding) return rounding.error();
+    roundings.push_back(*std::move(rounding));
+  }
+  return roundings;
+}
+
+}  // namespace setuav::core

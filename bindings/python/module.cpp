@@ -24,8 +24,10 @@
 #include "setuav/airframe/wing.h"
 #include "setuav/core/contract.h"
 #include "setuav/core/fit.h"
+#include "setuav/core/hull.h"
 #include "setuav/core/line.h"
 #include "setuav/core/mesh.h"
+#include "setuav/core/rolling.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -393,6 +395,12 @@ void BindContract(nb::module_& m) {
       .def_ro("b", &SharesEdge::b);
   nb::class_<Trace>(m, "Trace").def_ro("patch", &Trace::patch).def_ro("curve", &Trace::curve);
   nb::class_<LandsOn>(m, "LandsOn")
+      .def(
+          "__init__",
+          [](LandsOn* self, std::string part, std::string host, double within) {
+            new (self) LandsOn{std::move(part), std::move(host), {}, within};
+          },
+          "part"_a, "host"_a, "within"_a)
       .def_ro("part", &LandsOn::part)
       .def_ro("host", &LandsOn::host)
       .def_ro("trace", &LandsOn::trace)
@@ -401,11 +409,6 @@ void BindContract(nb::module_& m) {
       .def(nb::init<std::string, std::string>(), "part"_a, "host"_a)
       .def_ro("part", &Enters::part)
       .def_ro("host", &Enters::host);
-  nb::class_<Rounded>(m, "Rounded")
-      .def(nb::init<std::string, std::string, double>(), "part"_a, "host"_a, "radius"_a)
-      .def_ro("part", &Rounded::part)
-      .def_ro("host", &Rounded::host)
-      .def_ro("radius", &Rounded::radius);
 
   nb::class_<Document>(m, "Document", "The outer surface of an airframe: docs/oml-contract.md.")
       .def(
@@ -440,6 +443,67 @@ void BindContract(nb::module_& m) {
         return nb::bytes(file.data(), file.size());
       },
       "document"_a, "The file of a document.");
+}
+
+void BindRolling(nb::module_& m) {
+  nb::class_<Hull>(m, "Hull",
+                   "Parts that lie edge to edge, seen as one. A flat end of them is closed by a "
+                   "plane unless another part goes on there.")
+      .def_static(
+          "of",
+          [](const std::vector<std::pair<const Part*, Matrix>>& parts, double tolerance,
+             double fineness) {
+            std::vector<Hull::Placed> placed;
+            for (const auto& [part, matrix] : parts) placed.push_back({*part, matrix});
+            return std::make_shared<const Hull>(OrThrow([&] {
+              nb::gil_scoped_release release;
+              return Hull::Of(placed, tolerance, fineness);
+            }()));
+          },
+          "parts"_a, nb::kw_only(), "tolerance"_a, "fineness"_a,
+          "Each part comes with the matrix that places it; `tolerance` is that of the parts.");
+  nb::class_<Seam>(m, "Seam", "A line along which two hulls meet.")
+      .def_prop_ro(
+          "places",
+          [](const Seam& self) { return PlacesView(Data(self.places), {self.places.size(), 3}); },
+          nb::rv_policy::reference_internal)
+      .def_ro("closed", &Seam::closed);
+  nb::class_<Rolled>(m, "Rolled",
+                     "The surface that a ball leaves which rolls along a seam: its `u` runs over "
+                     "it from the second hull to the first one, its `v` along it.")
+      .def_ro("part", &Rolled::part)
+      .def_ro("turns", &Rolled::turns,
+              "Whether, along the first and along the last `u` of each patch, the ball turns "
+              "around a sharp edge.");
+  nb::class_<Meeting>(m, "Meeting", "Where two hulls meet.")
+      .def_static(
+          "of",
+          [](std::shared_ptr<const Hull> first, std::shared_ptr<const Hull> second,
+             double tolerance) {
+            return OrThrow([&] {
+              nb::gil_scoped_release release;
+              return Meeting::Of(std::move(first), std::move(second), tolerance);
+            }());
+          },
+          "first"_a, "second"_a, nb::kw_only(), "tolerance"_a)
+      .def_prop_ro("seams", &Meeting::seams, nb::rv_policy::reference_internal)
+      .def(
+          "rounded",
+          [](const Meeting& self, const std::string& id, const std::string& component,
+             double radius, double tolerance) {
+            std::vector<Rolled> roundings = OrThrow([&] {
+              nb::gil_scoped_release release;
+              return self.Round(radius, tolerance, id);
+            }());
+            for (Rolled& rounding : roundings) {
+              rounding.part.component = component;
+              rounding.part.kind = "rounding";
+              rounding.part.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            }
+            return roundings;
+          },
+          "id"_a, "component"_a, "radius"_a, nb::kw_only(), "tolerance"_a,
+          "What a ball leaves that rolls along each seam, outside of both hulls.");
 }
 
 void BindAirframe(nb::module_& m) {
@@ -816,6 +880,7 @@ NB_MODULE(_kernel, m) {
   BindWork(m);
   BindLine(m);
   BindContract(m);
+  BindRolling(m);
   BindAirframe(m);
   BindWing(m);
   BindBlendedBody(m);

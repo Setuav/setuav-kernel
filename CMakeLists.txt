@@ -24,9 +24,11 @@ add_library(setuav-kernel-core STATIC
   src/core/contract.cpp
   src/core/curve.cpp
   src/core/fit.cpp
+  src/core/hull.cpp
   src/core/json.cpp
   src/core/line.cpp
   src/core/mesh.cpp
+  src/core/rolling.cpp
   src/core/surface.cpp)
 add_library(setuav-kernel::core ALIAS setuav-kernel-core)
 target_include_directories(setuav-kernel-core PUBLIC include)

@@ -1,4 +1,4 @@
-# OML contract, version 1 (draft)
+# OML contract, version 2 (draft)
 
 The contract hands the outer surface (Outer Mold Line, OML) of an airframe to any program that works on it. It carries the finished surface, never the parameters it was made from, so a reader does not calculate a shape.
 
@@ -31,7 +31,7 @@ One file, little-endian:
 |---|---|
 | `id` | Unique. It stays the same while the shape is edited. |
 | `component` | The id of the project's component that the part draws. |
-| `kind` | `fuselage`, `pod`, `boom`, `lifting_surface`, `tip` or `root` |
+| `kind` | `fuselage`, `pod`, `boom`, `lifting_surface`, `tip`, `root` or `rounding` |
 | `matrix` | Where the part stands. Moving a part changes only this. |
 | `patches`, `edges`, `ends`, `skeleton` | See below. |
 
@@ -55,7 +55,7 @@ A curve is written as `degree`, `knots`, `points` and, for a rational one, `weig
 
 ## 5. Edges and ends
 
-The edges of a patch are named `<patch>:u0`, `u1`, `v0` and `v1`; `<part>:v0` is where a whole part starts and `<part>:v1` where it ends.
+The edges of a patch are named `<patch>:u0`, `u1`, `v0` and `v1`; `<part>:v0` is where a whole part starts and `<part>:v1` where it ends. `<part>:u0` and `<part>:u1` run along all patches of a part that lie one behind the other.
 
 `edges` lists the pairs of a part's edges that are one, and whether they are `sharp`.
 
@@ -71,11 +71,12 @@ The edges of a patch are named `<patch>:u0`, `u1`, `v0` and `v1`; `<part>:v0` is
 | `kind` | Meaning | Examples |
 |---|---|---|
 | `shares_edge` | Two parts have the same edge. Nothing has to be cut. | winglet and wing, root and wing, blended body and wing, both halves of a wing |
-| `lands_on` | An edge of `part` lies on the surface of `host`, which is open inside of it. | a root tangent to its body, a blended body with a round tail and its wing |
+| `lands_on` | An edge of `part` lies on the surface of `host`, which is open inside of it. | a root tangent to its body, a blended body with a round tail and its wing, both sides of a rounding |
 | `enters` | `part` runs into `host`. The reader joins them. | a straight root in a fuselage, a fin on a wing, a tail on a boom |
-| `rounded` | As `enters`, and the seam is rounded with a ball of `radius`. | a pod on a wing |
 
-`lands_on` holds the `trace` of the edge: a list of patches of the host, each with a curve in its `u` and `v`. The host itself comes whole. `within` is how far the edge may be from the host's surface.
+`lands_on` holds the `trace` of the edge: a list of patches of the host, each with a curve in its `u` and `v`; it is empty where it is not worked out. The host itself comes whole. `within` is how far the edge may be from the host's surface.
+
+Where two parts meet, their joint is `enters`. If it is rounded, the surface of that is a part of the kind `rounding`. It lands on both of them, and what they have between it and the seam is no longer outside.
 
 ## 7. Tolerance
 
@@ -139,6 +140,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 | Raked tip, winglet, tip along guides | One, sharing the edge of the wing's tip |
 | Round and sharp tip | One over a round edge, two that meet at a sharp one |
 | Straight, continuous and blended root | One, from the wing's root to the plane of symmetry or into the body |
+| Rounding | One behind the other along the seam, which closes: one for each stretch in which a ball that rolls along there touches the same surface or turns around the same sharp edge. `u0` lands on what the part stands on and `u1` on the part. In a hollow too narrow for the ball it touches both sides, and its edge spans the bottom. |
 | Root tangent to its body | One of degree 5 in `v`. Its six rows of points are the landing line, two that follow the body's direction and bend, two that follow the wing's, and the wing's section. |
 
 On a lifting surface and what carries its section on, a place is found without searching: `u` is the root of the share of the chord that it lies behind the leading edge, above 0 on the upper side of one towards +Y and on the lower side of one towards -Y, and `v` of a lifting surface is how far y goes along the span. By the root a round nose is smooth.
@@ -155,7 +157,6 @@ Meshes, deflected controls, holes and covers, equipment, masses, materials, and 
 - How closely the normals on both sides of an edge that is not sharp have to agree.
 - The `trace` of `lands_on`. No program reads one yet, so none is written: it comes with the first that does.
 - A root tangent to its body starts at a place along the wing where the wing's own patch goes on. There the two have the same section, equal within what `double` rounds, but the root's has more knots. For `shares_edge` the wing has to be cut there and take them.
-- Version 2: the surface of a rounding as a patch that `lands_on` both parts, in place of `rounded`.
 
 ## 12. Example
 
@@ -163,7 +164,7 @@ A fuselage of one segment and a root tangent to it, shortened: the wing, its oth
 
 ```json
 {
-  "contract": 1,
+  "contract": 2,
   "kernel": "0.1.0",
   "tolerance": 0.01,
   "parts": [

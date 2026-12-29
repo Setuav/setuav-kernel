@@ -16,13 +16,13 @@ HERE = np.eye(4).ravel().tolist()
 def packed(text, numbers):
     body = json.dumps(text).encode()
     body += b" " * (-len(body) % 8)
-    return b"SOML" + struct.pack("<IQ", 1, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
+    return b"SOML" + struct.pack("<IQ", 2, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
 
 
 def unpacked(file):
     assert file[:4] == b"SOML"
     version, length = struct.unpack_from("<IQ", file, 4)
-    assert version == 1
+    assert version == 2
     assert length % 8 == 0
     text = json.loads(file[16 : 16 + length])
     numbers = np.frombuffer(file, "<f8", offset=16 + length)
@@ -62,7 +62,7 @@ def boom():
         buffers.append({"offset": 8 * len(numbers), "count": len(block)})
         numbers += block
     text = {
-        "contract": 1,
+        "contract": 2,
         "kernel": "0.1.0",
         "tolerance": 0.01,
         "parts": [
