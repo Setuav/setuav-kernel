@@ -519,7 +519,20 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
   Ball ball = start;
   const Box box = table.hull(0).targets().Around();
   double far = Length(box.high - box.low);
-  bool left = false;              // Whether it has been away from its start.
+  // A place that it has been at and whether it has left that. Beside its start there is one that
+  // moves up each time the way has doubled: it finds a way that goes around without coming back to
+  // its start (R. P. Brent, "An improved Monte Carlo factorization algorithm", BIT 20, 1980).
+  struct Mark {
+    Ball ball;
+    bool left = false;
+  };
+  Mark begin{start}, later{start};
+  std::size_t steps = 0, moves_up = 1;
+  const auto comes_to = [&](const Mark& mark, const Ball& next) {
+    return mark.left && ball.touch[0].IsLike(mark.ball.touch[0]) &&
+           ball.touch[1].IsLike(mark.ball.touch[1]) &&
+           AwayFrom(ball.centre, next.centre, mark.ball.centre) <= tolerance;
+  };
   std::vector<Ball> without_way;  // As it has been since it last moved.
   while (true) {
     const Vec3 way = ahead * ball.Way();
@@ -567,15 +580,24 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
       far *= 0.5;
     }
     if (!struck) {
-      if (left && ball.touch[0].IsLike(start.touch[0]) && ball.touch[1].IsLike(start.touch[1]) &&
-          AwayFrom(ball.centre, next.centre, start.centre) <= tolerance) {
+      if (comes_to(begin, next)) {
         trip.stretches.back().balls.push_back(start);
         break;
       }
+      if (comes_to(later, next)) {
+        trip.stopped = kCorner;
+        return trip;
+      }
       if (Length(next.centre - ball.centre) > kOnePlace) without_way.clear();
       trip.stretches.back().balls.push_back(next);
-      left = left || Length(next.centre - start.centre) > 2.0 * tolerance;
+      for (Mark* mark : {&begin, &later}) {
+        mark->left = mark->left || Length(next.centre - mark->ball.centre) > 2.0 * tolerance;
+      }
       ball = next;
+      if (++steps == moves_up) {
+        later = {ball};
+        moves_up *= 2;
+      }
       if (ball.radius > 0.0) struck = table.Struck(ball, tolerance);
     }
     if (struck) {
