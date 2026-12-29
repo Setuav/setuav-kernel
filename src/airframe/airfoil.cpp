@@ -110,6 +110,26 @@ Result<NacaForm> FormOf(std::string_view code) {
   return form;
 }
 
+using Point = std::array<double, 2>;
+
+// Where the foremost place of an outline is, and on which side of the foremost of its points: below
+// 0 before that.
+struct Front {
+  double x, side;
+};
+
+// That of the parabola through the foremost point `b` and those beside it, each as far on as the
+// root of the distance to it (Lee, Choosing nodes in parametric curve interpolation, 1989).
+Front FrontOf(const Point& a, const Point& b, const Point& c) {
+  const double before = std::sqrt(std::hypot(b[0] - a[0], b[1] - a[1]));
+  const double after = std::sqrt(std::hypot(c[0] - b[0], c[1] - b[1]));
+  const double falls = (a[0] - b[0]) / before, rises = (c[0] - b[0]) / after;
+  const double bend = (falls + rises) / (before + after);
+  if (!(bend > 0.0)) return {b[0], 0.0};
+  const double slope = (rises * before - falls * after) / (before + after);
+  return {b[0] - 0.25 * slope * slope / bend, -slope};
+}
+
 }  // namespace
 
 Result<Airfoil> Airfoil::Naca(std::string_view code) {
@@ -137,27 +157,36 @@ Result<Airfoil> Airfoil::Through(std::span<const std::array<double, 2>> points) 
   }
   const auto nose = std::min_element(points.begin(), points.end(), ahead);
   const auto tail = std::max_element(points.begin(), points.end(), ahead);
-  const double chord = (*tail)[0] - (*nose)[0];
-  if (!(chord > 0.0)) return Error{"An airfoil has no chord"};
+  if (!((*tail)[0] > (*nose)[0])) return Error{"An airfoil has no chord"};
+  // The foremost point of a file is seldom the foremost place of the airfoil.
+  const auto before = std::find_if(std::make_reverse_iterator(nose), points.rend(),
+                                   [&](const Point& p) { return p != *nose; });
+  const auto after = std::find_if(nose, points.end(), [&](const Point& p) { return p != *nose; });
+  const Front front = before == points.rend() || after == points.end()
+                          ? Front{(*nose)[0], 0.0}
+                          : FrontOf(*before, *nose, *after);
+  const double chord = (*tail)[0] - front.x;
 
-  // Each side from the leading edge on: the root of the place, and the height. What does not lead
-  // on is left out, as a point given twice or the line that closes a blunt trailing edge.
-  std::vector<std::array<double, 2>> sides[2];
+  // Each side from there on: the root of the place, and the height. What does not lead on is left
+  // out, as a point given twice or the line that closes a blunt trailing edge.
+  std::vector<Point> sides[2];
   double middle[2];  // The mean height of each.
   for (int i = 0; i < 2; ++i) {
-    std::vector<std::array<double, 2>> side;
+    std::vector<Point> side;
     for (auto p = nose;; i == 0 ? --p : ++p) {
-      if (side.empty() || (*p)[0] > side.back()[0]) side.push_back(*p);
+      const bool is_beyond = *p == *nose && (i == 0 ? front.side < 0.0 : front.side > 0.0);
+      if (!is_beyond && (side.empty() || (*p)[0] > side.back()[0])) side.push_back(*p);
       if (p == (i == 0 ? points.begin() : points.end() - 1)) break;
     }
     // One that ends more than a step before the trailing edge has no point there; a smaller rest
     // is that of two sides that do not end quite alike.
-    const double left = (*tail)[0] - side.back()[0];
-    if (side.size() < 2 || left > side.back()[0] - side[side.size() - 2][0]) side.push_back(*tail);
-    const double length = side.back()[0] - (*nose)[0];
+    const double last = side.empty() ? front.x : side.back()[0];
+    const double step = last - (side.size() < 2 ? front.x : side[side.size() - 2][0]);
+    if ((*tail)[0] - last > step) side.push_back(*tail);
+    const double length = side.back()[0] - front.x;
     middle[i] = 0.0;
-    for (const auto& p : side) {
-      sides[i].push_back({std::sqrt((p[0] - (*nose)[0]) / length), p[1] / chord});
+    for (const Point& p : side) {
+      sides[i].push_back({std::sqrt((p[0] - front.x) / length), p[1] / chord});
       middle[i] += p[1] / static_cast<double>(side.size());
     }
   }
@@ -168,9 +197,10 @@ Result<Airfoil> Airfoil::Through(std::span<const std::array<double, 2>> points) 
     at.push_back(-(*p)[0]);
     heights.push_back({0.0, (*p)[1], 0.0});
   }
-  for (std::size_t i = 1; i < sides[0].size(); ++i) {
-    at.push_back(sides[0][i][0]);
-    heights.push_back({0.0, sides[0][i][1], 0.0});
+  for (const Point& p : sides[0]) {
+    if (p[0] == at.back()) continue;  // The foremost point, if it is that of both.
+    at.push_back(p[0]);
+    heights.push_back({0.0, p[1], 0.0});
   }
   const auto basis = Basis::Through(std::min<int>(3, static_cast<int>(at.size()) - 1), at);
   if (!basis) return basis.error();

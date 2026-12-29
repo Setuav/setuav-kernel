@@ -195,6 +195,31 @@ TEST_CASE("An airfoil runs through its points, from whichever side they start") 
   CHECK_FALSE(Airfoil::Through(std::vector<std::array<double, 2>>(5, {0.0, 0.0})));
 }
 
+TEST_CASE("The nose of an airfoil bends one way wherever its points lie") {
+  const Airfoil naca = Naca("2412");
+  for (double beside : {0.02, 0.25, 0.5, 0.98}) {
+    std::vector<std::array<double, 2>> points;
+    for (int i = 40; i >= -41; --i) {
+      const double s = std::clamp((i + beside) / 40.0, -1.0, 1.0);
+      // As the files have them, with five digits after the point.
+      points.push_back({std::round(1e5 * s * s) / 1e5, std::round(1e5 * naca.At(s).value) / 1e5});
+    }
+    const auto airfoil = Airfoil::Through(points);
+    REQUIRE(airfoil);
+    const auto place = [&](int i) {
+      const double s = 1e-3 * i;
+      return Vec3{s * s, airfoil->At(s).value, 0.0};
+    };
+    bool one_way = true;
+    for (int i = -100; i < 100; ++i) {
+      const Vec3 before = place(i) - place(i - 1), after = place(i + 1) - place(i);
+      one_way = one_way && Cross(before, after).z < 0.0;
+    }
+    CAPTURE(beside);
+    CHECK(one_way);
+  }
+}
+
 TEST_CASE("An airfoil is made thicker, more cambered and blunter") {
   const Airfoil plain = Naca("2412"), shaped = plain.Shaped(1.5, 0.5, 0.004);
   for (double s : {0.0, 0.3, 0.8, 1.0}) {
