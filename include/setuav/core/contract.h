@@ -16,6 +16,8 @@
 namespace setuav::core {
 
 constexpr int kContract = 1;
+// mm; within this OpenCASCADE takes two places for one: docs/oml-contract.md, 7.
+constexpr double kOnePlace = 1e-7;
 
 using Matrix = std::array<double, 16>;  // 4 x 4, row by row.
 

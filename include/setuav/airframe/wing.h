@@ -1,6 +1,7 @@
 #pragma once
-// Lifting surfaces, and what goes on from their tips.
+// Lifting surfaces, and what goes on from their tips and roots.
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,11 @@ struct Guides {
 // A tip that carries the last section of `wing` along `guides`, which start at it.
 core::Result<core::Part> BuildCarriedTip(const core::Part& wing, const Guides& guides,
                                          const std::string& id);
+
+// A root that the first section of `wing` is carried along: each of `guides` goes on where the one
+// before it ends, with a corner, and the last of them ends at the wing.
+core::Result<core::Part> BuildCarriedRoot(const core::Part& wing, std::span<const Guides> guides,
+                                          const std::string& id);
 
 // How far out over the end of a wing its edge goes where its section is thickest, if that is at the
 // leading edge and at the trailing edge: elsewhere as much less as the section is thinner there.

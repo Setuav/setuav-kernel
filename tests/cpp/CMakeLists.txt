@@ -7,6 +7,7 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(core_tests
   basis_test.cpp
+  cast_test.cpp
   contract_test.cpp
   curve_test.cpp
   fit_test.cpp
@@ -22,6 +23,7 @@ add_executable(airframe_tests
   blended_body_test.cpp
   body_test.cpp
   lines_body_test.cpp
+  tangent_root_test.cpp
   wing_test.cpp)
 target_include_directories(airframe_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(airframe_tests PRIVATE setuav-kernel::airframe Catch2::Catch2WithMain)

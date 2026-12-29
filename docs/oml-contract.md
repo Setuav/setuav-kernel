@@ -153,6 +153,8 @@ Meshes, deflected controls, holes and covers, equipment, masses, materials, and 
 
 - Whether 0.02 mm of `lands_on` is sewn reliably by OpenCASCADE.
 - How closely the normals on both sides of an edge that is not sharp have to agree.
+- The `trace` of `lands_on`. No program reads one yet, so none is written: it comes with the first that does.
+- A root tangent to its body starts at a place along the wing where the wing's own patch goes on. There the two have the same section, equal within what `double` rounds, but the root's has more knots. For `shares_edge` the wing has to be cut there and take them.
 - Version 2: the surface of a rounding as a patch that `lands_on` both parts, in place of `rounded`.
 
 ## 12. Example

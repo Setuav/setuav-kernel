@@ -15,20 +15,92 @@ namespace {
 
 using namespace core;
 
-// Within this OpenCASCADE takes two places for one: docs/oml-contract.md, 7.
-constexpr double kOnePlace = 1e-7;
+bool IsSkin(const Patch& patch) {
+  return patch.surface.u().first() < 0.0;  // Unlike an open trailing edge.
+}
 
-// The section that the skin of a wing ends with.
+// The section that the skin of a wing ends with, or the one that it starts with.
 Result<Curve> LastOf(const Part& wing) {
-  const auto skin =
-      std::find_if(wing.patches.rbegin(), wing.patches.rend(), [](const Patch& patch) {
-        return patch.surface.u().first() < 0.0;  // An open trailing edge comes after it.
-      });
+  const auto skin = std::find_if(wing.patches.rbegin(), wing.patches.rend(), IsSkin);
   if (skin == wing.patches.rend() || skin->surface.u().degree() != 3) {
     return Error{wing.id + " is no lifting surface"};
   }
   const auto& points = skin->surface.points();
   return Curve::Make(skin->surface.u(), {points.end() - skin->surface.u().size(), points.end()});
+}
+Result<Curve> FirstOf(const Part& wing) {
+  const auto skin = std::find_if(wing.patches.begin(), wing.patches.end(), IsSkin);
+  if (skin == wing.patches.end() || skin->surface.u().degree() != 3) {
+    return Error{wing.id + " is no lifting surface"};
+  }
+  const auto& points = skin->surface.points();
+  return Curve::Make(skin->surface.u(),
+                     {points.begin(), points.begin() + skin->surface.u().size()});
+}
+
+// How far a guide is at one of its ends.
+struct GuidesEnd {
+  Vec3 leading, trailing, height;
+};
+GuidesEnd StartOf(const Guides& guides) {
+  return {guides.leading.points().front(), guides.trailing.points().front(),
+          guides.height.points().front()};
+}
+GuidesEnd EndOf(const Guides& guides) {
+  return {guides.leading.points().back(), guides.trailing.points().back(),
+          guides.height.points().back()};
+}
+
+std::optional<Error> CheckGuides(const Guides& guides) {
+  for (const Curve* curve : {&guides.leading, &guides.trailing, &guides.height}) {
+    if (curve->basis() != guides.leading.basis() || !curve->weights().empty()) {
+      return Error{"The guides of a tip or a root have one basis, and no weights"};
+    }
+  }
+  return std::nullopt;
+}
+
+// The airfoil that `section` of a wing has between guides that are at `end` there.
+Result<Around> CarriedFrom(const Curve& section, const GuidesEnd& end) {
+  const Vec3 back = end.trailing - end.leading;
+  const double size = Dot(end.height, end.height);
+  if (!(size > 0.0)) return Error{"The guides give the section of a wing no height"};
+  Around around{section.basis(), {{}}};
+  const std::vector<double> squares = SquareOf(section.basis());
+  for (std::size_t i = 0; i < squares.size(); ++i) {
+    const Vec3 at = section.points()[i] - (end.leading + squares[i] * back);
+    around.heights[0].push_back(Dot(at, end.height) / size);
+    if (!(Length(at - around.heights[0].back() * end.height) <= kOnePlace)) {
+      return Error{"The guides of a tip or a root do not meet its wing"};
+    }
+  }
+  return around;
+}
+
+// One line of `guides` that go on after each other, over all of them.
+Curve LineOf(std::span<const Guides> guides, Curve Guides::* line) {
+  const int degree = guides.front().leading.basis().degree();
+  std::vector<double> knots(degree + 1, guides.front().leading.basis().first());
+  std::vector<Vec3> points(1, (guides.front().*line).points().front());
+  for (const Guides& own : guides) {
+    const Curve& curve = own.*line;
+    // Where two of them meet a knot comes as often as the degree says.
+    const std::vector<double>& all = curve.basis().knots();
+    knots.insert(knots.end(), all.begin() + degree + 1, all.end() - 1);
+    points.insert(points.end(), curve.points().begin() + 1, curve.points().end());
+  }
+  knots.push_back(knots.back());
+  // Bases that fit their points one by one do so together.
+  return *Curve::Make(*Basis::Make(degree, std::move(knots)), std::move(points));
+}
+
+CarriedBand BandOf(const Guides& guides, bool sharp) {
+  CarriedBand band{guides.leading.basis(), {}, sharp, 0};
+  for (std::size_t j = 0; j < guides.leading.points().size(); ++j) {
+    band.rows.push_back(
+        {guides.leading.points()[j], guides.trailing.points()[j], guides.height.points()[j]});
+  }
+  return band;
 }
 
 // `curve` from its other end on, its parameter below 0.
@@ -107,35 +179,43 @@ Thickest ThickestOf(const Curve& heights) {
 }  // namespace
 
 Result<Part> BuildCarriedTip(const Part& wing, const Guides& guides, const std::string& id) {
-  const Curve &leading = guides.leading, &trailing = guides.trailing, &height = guides.height;
-  for (const Curve* curve : {&leading, &trailing, &height}) {
-    if (curve->basis() != leading.basis() || !curve->weights().empty()) {
-      return Error{"The guides of a tip have one basis, and no weights"};
-    }
-  }
+  if (auto error = CheckGuides(guides)) return *error;
   const auto last = LastOf(wing);
   if (!last) return last.error();
-  const Vec3 nose = leading.points().front(), back = trailing.points().front() - nose;
-  const Vec3 up = height.points().front();
-  const double size = Dot(up, up);
-  if (!(size > 0.0)) return Error{"The guides of a tip give its section no height"};
-  Around around{last->basis(), {{}}};
-  const std::vector<double> squares = SquareOf(last->basis());
-  for (std::size_t i = 0; i < squares.size(); ++i) {
-    const Vec3 at = last->points()[i] - (nose + squares[i] * back);
-    around.heights[0].push_back(Dot(at, up) / size);
-    if (!(Length(at - around.heights[0].back() * up) <= kOnePlace)) {
-      return Error{"The guides of a tip do not start at the end of its wing"};
-    }
-  }
-  CarriedBand band{leading.basis(), {}, false, 0};
-  for (std::size_t j = 0; j < leading.points().size(); ++j) {
-    band.rows.push_back({leading.points()[j], trailing.points()[j], height.points()[j]});
-  }
-  std::vector<CarriedBand> bands{std::move(band)};
-  Part part = Assemble(bands, around, id, last->points());
+  const auto around = CarriedFrom(*last, StartOf(guides));
+  if (!around) return around.error();
+  std::vector<CarriedBand> bands{BandOf(guides, false)};
+  Part part = Assemble(bands, *around, id, {.first = last->points()});
   part.ends = {End::kJoined, End::kFlat};
-  part.skeleton.lines = {{"leading_edge", leading}, {"trailing_edge", trailing}};
+  part.skeleton.lines = {{"leading_edge", guides.leading}, {"trailing_edge", guides.trailing}};
+  return part;
+}
+
+Result<Part> BuildCarriedRoot(const Part& wing, std::span<const Guides> guides,
+                              const std::string& id) {
+  if (guides.empty()) return Error{"A root has guides"};
+  std::vector<CarriedBand> bands;
+  for (std::size_t i = 0; i < guides.size(); ++i) {
+    if (auto error = CheckGuides(guides[i])) return *error;
+    if (i > 0) {
+      const GuidesEnd before = EndOf(guides[i - 1]), after = StartOf(guides[i]);
+      const Basis &own = guides[i].leading.basis(), &last = guides[i - 1].leading.basis();
+      if (last.degree() != own.degree()) return Error{"The guides of a root have one degree"};
+      if (last.last() != own.first() || before.leading != after.leading ||
+          before.trailing != after.trailing || before.height != after.height) {
+        return Error{"The guides of a root go on where the ones before end"};
+      }
+    }
+    bands.push_back(BandOf(guides[i], i > 0));
+  }
+  const auto first = FirstOf(wing);
+  if (!first) return first.error();
+  const auto around = CarriedFrom(*first, EndOf(guides.back()));
+  if (!around) return around.error();
+  Part part = Assemble(bands, *around, id, {.last = first->points()});
+  part.ends = {End::kFlat, End::kJoined};
+  part.skeleton.lines = {{"leading_edge", LineOf(guides, &Guides::leading)},
+                         {"trailing_edge", LineOf(guides, &Guides::trailing)}};
   return part;
 }
 

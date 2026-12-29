@@ -320,6 +320,46 @@ TEST_CASE("A tip is carried on from the edge of its wing") {
   CHECK_FALSE(airframe::BuildCarriedTip(part, beside, "tip"));
 }
 
+TEST_CASE("A root is carried from where it closes to the edge of its wing") {
+  const Wing wing = Tapered();
+  const Part part = Built(wing);
+  const auto axis = [&](double x, double z) {
+    const WingSection& first = wing.sections.front();
+    const double chord = first.chord;
+    return PlaceOn(first, wing.pivot, z / chord, std::sqrt(x / chord));
+  };
+  const double size = wing.sections.front().chord;
+  const Vec3 nose = axis(0, 0), chord = axis(size, 0) - nose, up = axis(0, size) - nose;
+  const Vec3 in{0, -40, 0}, ahead{-20, 0, 0};
+  const auto line = [](double from, double to, Vec3 a, Vec3 b) {
+    return *Curve::Make(*Basis::Make(1, {from, from, to, to}), {a, b});
+  };
+  const std::vector<airframe::Guides> guides{
+      {line(0, 1, nose + 2.0 * in + ahead, nose + in + ahead),
+       line(0, 1, nose + chord + 2.0 * in, nose + chord + in), line(0, 1, up, up)},
+      {line(1, 2, nose + in + ahead, nose), line(1, 2, nose + chord + in, nose + chord),
+       line(1, 2, up, up)}};
+  const auto root = airframe::BuildCarriedRoot(part, guides, "root");
+  if (!root) FAIL(root.error().message);
+  REQUIRE(root->patches.size() == part.patches.size() * 2);
+  const Surface& skin = part.patches[0].surface;
+  const auto last = std::find_if(root->patches.rbegin(), root->patches.rend(),
+                                 [](const Patch& p) { return p.surface.u().first() < 0.0; });
+  const Surface& on = last->surface;
+  CHECK(on.u() == skin.u());
+  for (int i = 0; i < on.u().size(); ++i) {
+    CHECK(on.points()[on.Index(i, on.v().size() - 1)] == skin.points()[skin.Index(i, 0)]);
+  }
+  CheckOutward(*root, 0.5);
+  CheckContract({part, *root});
+  CHECK(root->skeleton.lines.front().second.At(1.0).place == nose + in + ahead);
+
+  std::vector<airframe::Guides> apart = guides;
+  apart[0].height = line(0, 1, up, 1.1 * up);
+  CHECK_FALSE(airframe::BuildCarriedRoot(part, apart, "root"));
+  CHECK_FALSE(airframe::BuildCarriedRoot(part, {}, "root"));
+}
+
 TEST_CASE("A cap closes the end of a wing over its edge") {
   for (double side : {1.0, -1.0}) {
     Wing wing = Tapered(side);

@@ -20,6 +20,7 @@ endif()
 
 add_library(setuav-kernel-core STATIC
   src/core/basis.cpp
+  src/core/cast.cpp
   src/core/contract.cpp
   src/core/curve.cpp
   src/core/fit.cpp
@@ -38,9 +39,12 @@ add_library(setuav-kernel-airframe STATIC
   src/airframe/carried.cpp
   src/airframe/course.cpp
   src/airframe/ending.cpp
+  src/airframe/host.cpp
   src/airframe/lines_body.cpp
   src/airframe/outline.cpp
   src/airframe/skin.cpp
+  src/airframe/tangent_root.cpp
+  src/airframe/tangent_root.cpp
   src/airframe/tip.cpp
   src/airframe/wing.cpp)
 add_library(setuav-kernel::airframe ALIAS setuav-kernel-airframe)

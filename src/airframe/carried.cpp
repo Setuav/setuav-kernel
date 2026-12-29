@@ -20,7 +20,7 @@ std::vector<double> SquareOf(const Basis& basis) {
 Basis AcrossTheEdge() { return *Basis::Make(1, {1.0, 1.0, 2.0, 2.0}); }
 
 Part Assemble(std::vector<CarriedBand>& bands, const Around& around, const std::string& id,
-              std::vector<Vec3> first) {
+              FromWing own) {
   Part part;
   part.id = id;
   part.ends = {End::kFlat, End::kFlat};
@@ -29,7 +29,8 @@ Part Assemble(std::vector<CarriedBand>& bands, const Around& around, const std::
   const auto name = [&](const char* of, std::size_t band) {
     return id + "/" + of + (bands.size() == 1 ? "" : "_" + std::to_string(band));
   };
-  std::vector<Vec3> last = std::move(first);  // A band starts with the places of the one before.
+  std::vector<Vec3> last =
+      std::move(own.first);  // A band starts with the places of the one before.
   bool was_open = false;
   for (std::size_t n = 0; n < bands.size(); ++n) {
     CarriedBand& band = bands[n];
@@ -40,6 +41,8 @@ Part Assemble(std::vector<CarriedBand>& bands, const Around& around, const std::
       std::vector<Vec3> places;
       if (j == 0 && !last.empty()) {
         places = last;
+      } else if (n + 1 == bands.size() && j + 1 == band.rows.size() && !own.last.empty()) {
+        places = own.last;
       } else {
         for (std::size_t i = 0; i < across; ++i) {
           Vec3 place = (1.0 - squares[i]) * row[0] + squares[i] * row[1];

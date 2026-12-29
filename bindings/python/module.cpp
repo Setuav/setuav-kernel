@@ -6,16 +6,21 @@
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/string_view.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
+#include <limits>
 #include <memory>
 
 #include "setuav/airframe/blended_body.h"
 #include "setuav/airframe/body.h"
+#include "setuav/airframe/host.h"
 #include "setuav/airframe/lines_body.h"
+#include "setuav/airframe/tangent_root.h"
 #include "setuav/airframe/wing.h"
 #include "setuav/core/contract.h"
 #include "setuav/core/fit.h"
@@ -571,6 +576,21 @@ void BindWing(nb::module_& m) {
       "A tip that carries the last section of a wing on between two edges; `height` is which way "
       "and how far one as long as the chord goes.");
   m.def(
+      "carried_root",
+      [placed](const std::string& id, std::string component, const Part& wing,
+               const std::vector<std::tuple<Curve, Curve, Curve>>& guides) {
+        std::vector<Guides> all;
+        for (const auto& [leading, trailing, height] : guides) {
+          all.push_back({leading, trailing, height});
+        }
+        return placed([&] { return BuildCarriedRoot(wing, all, id); }, std::move(component), "root",
+                      wing.matrix);
+      },
+      "id"_a, "component"_a, "wing"_a, "guides"_a,
+      "A root that the first section of a wing is carried along: between a leading and a trailing "
+      "edge, with which way and how far a height as long as the chord goes, one such three after "
+      "the other, the last up to the wing.");
+  m.def(
       "cap",
       [placed](const std::string& id, std::string component, const Part& wing, Vec3 leading,
                Vec3 trailing, bool round, double tolerance) {
@@ -669,6 +689,126 @@ void BindBlendedBody(nb::module_& m) {
         "has left half of the middle behind.");
 }
 
+void BindRoot(nb::module_& m) {
+  using namespace setuav::airframe;
+  nb::class_<Host>(
+      m, "Host",
+      "The surface of a body that lifting surfaces stand on: parts in one frame, whose "
+      "length runs along x.")
+      .def_static(
+          "of",
+          [](const std::vector<const Part*>& parts, double tolerance) {
+            std::vector<Part> own;
+            for (const Part* part : parts) own.push_back(*part);
+            return std::make_shared<const Host>(OrThrow([&] {
+              nb::gil_scoped_release release;
+              return Host::Of(own, tolerance);
+            }()));
+          },
+          "parts"_a, "tolerance"_a)
+      .def(
+          "entry",
+          [](const Host& self, const Places& places, Vec3 way) {
+            std::vector<double> far;
+            for (Vec3 from : CopyPlaces(places.data(), places.shape(0))) {
+              far.push_back(
+                  self.Entry(from, way).value_or(std::numeric_limits<double>::quiet_NaN()));
+            }
+            const std::size_t count = far.size();
+            return Owned<NumbersView>(std::move(far), {count});
+          },
+          "places"_a, "way"_a,
+          "How far it is from each of `places` along `way`, which has a length of 1, into the "
+          "body: "
+          "0 from within it, not a number where it does not lead there.");
+  nb::class_<Footprint>(m, "Footprint",
+                        "Where a wing meets its body: a stretch of the length of that and one of "
+                        "the angle around it.")
+      .def_ro("front", &Footprint::front)
+      .def_ro("rear", &Footprint::rear)
+      .def_ro("low", &Footprint::low)
+      .def_ro("high", &Footprint::high);
+  nb::class_<Standing>(
+      m, "Standing",
+      "A lifting surface that comes out of a body, `to_body` being the matrix that "
+      "places it in the axes of that.")
+      .def(
+          "__init__",
+          [](Standing* self, const Part& wing, const Host& body, const Matrix& to_body,
+             double tolerance) {
+            new (self) Standing(OrThrow([&] {
+              nb::gil_scoped_release release;
+              return Standing::Of(wing, body, to_body, tolerance);
+            }()));
+          },
+          "wing"_a, "body"_a, "to_body"_a, nb::kw_only(), "tolerance"_a)
+      .def_prop_ro("clear", &Standing::clear, "The `v` from which on it is outside the body.")
+      .def_prop_ro("footprint", &Standing::footprint,
+                   "Where it meets the body, run straight on from there.")
+      .def("outside", &Standing::Outside, "distance"_a,
+           "The `v` from which on it is that far outside, at most halfway to its tip.");
+  nb::class_<Reach>(m, "Reach",
+                    "How far a root spreads over the body from where its wing would meet it, in "
+                    "mm: ahead of it, behind it, and beside its upper and its lower side.")
+      .def(nb::init<double, double, double, double>(), "front"_a, "rear"_a, "top"_a, "bottom"_a);
+  nb::class_<TangentRoot>(m, "TangentRoot",
+                          "The root of a wing from its section at `begins`, outside a body, that "
+                          "leaves it along its surface and lands on the body along that of the "
+                          "body. `own` is where the wing meets the body, `others` are where others "
+                          "do.")
+      .def(
+          "__init__",
+          [](TangentRoot* self, const Part& wing, double begins, std::shared_ptr<const Host> body,
+             const Matrix& to_body, const Footprint& own, const std::vector<Footprint>& others) {
+            new (self) TangentRoot(OrThrow([&] {
+              nb::gil_scoped_release release;
+              return TangentRoot::Of(wing, begins, std::move(body), to_body, own, others);
+            }()));
+          },
+          "wing"_a, "begins"_a, "body"_a, "to_body"_a, "own"_a, "others"_a)
+      .def(
+          "share",
+          [](const TangentRoot& self, const Reach& reach) {
+            return OrThrow([&] {
+              nb::gil_scoped_release release;
+              return self.Share(reach);
+            }());
+          },
+          "reach"_a, "How much of `reach`, up to 1, the skin takes without folding.")
+      .def(
+          "landing",
+          [](const TangentRoot& self, const Reach& reach, const Numbers& u) {
+            std::vector<Vec3> places = OrThrow(self.Landing(reach, Span(u)));
+            return Owned<PlacesView>(std::move(places), {u.size(), 3});
+          },
+          "reach"_a, "u"_a,
+          "Where a skin with all of `reach` lands at each `u` of the wing, in its axes.")
+      .def(
+          "most_pulled",
+          [](const TangentRoot& self) {
+            std::vector<std::pair<double, double>> all;
+            for (const auto& [u, most] : self.MostPulled()) all.emplace_back(u, most);
+            return all;
+          },
+          "For the front, the rear, the top and the bottom the `u` where each spreads the root the "
+          "most, and from how many mm on it hardly spreads it any more.")
+      .def(
+          "build",
+          [](const TangentRoot& self, const std::string& id, std::string component,
+             const Matrix& matrix, const Reach& reach, double tolerance) {
+            Part part = OrThrow([&] {
+              nb::gil_scoped_release release;
+              return self.Build(reach, tolerance, id);
+            }());
+            part.component = std::move(component);
+            part.kind = "root";
+            part.matrix = matrix;
+            return part;
+          },
+          "id"_a, "component"_a, "matrix"_a, "reach"_a, nb::kw_only(), "tolerance"_a,
+          "The skin with all of `reach`, from the body to the wing, in the axes of that.");
+}
+
 }  // namespace
 
 NB_MODULE(_kernel, m) {
@@ -679,4 +819,5 @@ NB_MODULE(_kernel, m) {
   BindAirframe(m);
   BindWing(m);
   BindBlendedBody(m);
+  BindRoot(m);
 }
