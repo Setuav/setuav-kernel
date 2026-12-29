@@ -134,7 +134,7 @@ A lifting surface also holds its `controls`: the `component` of each, the `span`
 
 | Shape | Patches |
 |---|---|
-| Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Domes and rounded ends are patches of their own. |
+| Sections (fuselage, pod, boom) | One around curved outlines, split at sharp corners; one along each flat and each corner of outlines that have them. Along the body it is cubic, so that its bend has no steps at the sections; straight, it has a patch between each two. Domes and rounded ends are patches of their own. |
 | Three lines | One, split along sharp corners, and across where a line has a corner or runs square to the length |
 | Blended wing | One above and one below from wing to wing, split along corners of its top and its bottom line, and across where an edge has a corner or runs square to the span. One more on the flat of a cut nose, which runs into a point at the wing. |
 | Lifting surface | One, split where a corner is, where its rounding starts and ends, and where an airfoil starts to change into another |

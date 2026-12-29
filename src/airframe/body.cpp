@@ -6,11 +6,11 @@
 #include <limits>
 #include <utility>
 
-#include "../core/blossom.h"
 #include "ending.h"
 #include "outline.h"
 #include "setuav/core/fit.h"
 #include "skin.h"
+#include "turns.h"
 
 namespace setuav::airframe {
 namespace {
@@ -153,7 +153,6 @@ Station Halfway(const BodySection& before, const BodySection& after, const Body&
 // `tolerance`: one that narrows quickly runs past nothing, and those beside it cross.
 std::vector<double> Folds(const Skin& skin, double tolerance) {
   const Run& run = skin.runs()[0];
-  const auto& knots = run.along->knots();
   std::vector<double> folds;
   for (std::size_t strip = 0; strip < skin.strips(); ++strip) {
     Vec3 widest;
@@ -164,26 +163,19 @@ std::vector<double> Folds(const Skin& skin, double tolerance) {
     if (!(Length(widest) > tolerance)) continue;
     const Vec3 way = Unit(widest);
     const Rib from = skin.RibAt(run, strip, 0.0), to = skin.RibAt(run, strip, 1.0);
+    std::vector<Vec3> points;
+    for (std::size_t j = 0; j < run.count; ++j) points.push_back(to.points[j] - from.points[j]);
+    const Curve wide = *Curve::Make(*run.along, std::move(points));
+    std::vector<double> places = TurnsOf(wide, way);
+    const std::vector<double> breaks = run.along->Breaks();
+    places.insert(places.end(), breaks.begin(), breaks.end());
     double least = -tolerance;
     std::optional<double> where;
-    for (int span = 2; span < run.along->size(); ++span) {
-      const double start = knots[span], end = knots[span + 1];
-      if (start == end) continue;
-      std::array<double, kMostDegree + 1> wide{};
-      for (int i = 0; i <= 2; ++i) {
-        wide[i] = Dot(to.points[span - 2 + i] - from.points[span - 2 + i], way);
-      }
-      const double a = Blossom(*run.along, span, wide, std::array{start, start});
-      const double b = Blossom(*run.along, span, wide, std::array{start, end});
-      const double c = Blossom(*run.along, span, wide, std::array{end, end});
-      // The least of a (1 - s)^2 + 2 b s (1 - s) + c s^2.
-      const double bend = a - 2.0 * b + c;
-      const double s = bend > 0.0 ? std::clamp((a - b) / bend, 0.0, 1.0) : a < c ? 0.0 : 1.0;
-      const double value = a + s * (2.0 * (b - a) + s * bend);
-      if (value < least) {
-        least = value;
-        where = start + s * (end - start);
-      }
+    for (double v : places) {
+      const double value = Dot(wide.At(v).place, way);
+      if (!(value < least)) continue;
+      least = value;
+      where = v;
     }
     if (where) folds.push_back(*where);
   }

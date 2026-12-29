@@ -47,8 +47,8 @@ add_library(setuav-kernel-airframe STATIC
   src/airframe/outline.cpp
   src/airframe/skin.cpp
   src/airframe/tangent_root.cpp
-  src/airframe/tangent_root.cpp
   src/airframe/tip.cpp
+  src/airframe/turns.cpp
   src/airframe/wing.cpp)
 add_library(setuav-kernel::airframe ALIAS setuav-kernel-airframe)
 target_link_libraries(setuav-kernel-airframe PUBLIC setuav-kernel::core)

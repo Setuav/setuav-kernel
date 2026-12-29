@@ -10,6 +10,7 @@
 #include "setuav/airframe/blended_body.h"
 #include "setuav/airframe/wing.h"
 #include "setuav/core/fit.h"
+#include "turns.h"
 
 namespace setuav::airframe {
 namespace {
@@ -205,28 +206,13 @@ struct Thickest {
 };
 Thickest ThickestOf(const Curve& heights) {
   Thickest found;
-  const std::vector<double> breaks = heights.basis().Breaks();
   const auto look = [&](double t) {
     const Vec3 height = heights.At(t).place;
     const double length = Length(height);
     if (length > found.most) found = {1.0 / length * height, length};
   };
-  for (double t : breaks) look(t);
-  // Between two knots it is highest where its slope, a square function, is 0.
-  const Vec3 way = found.way;
-  for (std::size_t i = 0; i + 1 < breaks.size(); ++i) {
-    const double from = breaks[i], all = breaks[i + 1] - from;
-    const auto slope = [&](double part) { return Dot(heights.At(from + part * all).first, way); };
-    // The knot at its end belongs to the next function, whose slope there is the same.
-    const double a = slope(0.0), b = slope(0.5), c = slope(1.0);
-    const double square = 2.0 * (a - 2.0 * b + c), line = 4.0 * b - 3.0 * a - c;
-    const double root = line * line - 4.0 * square * a;
-    if (!(root >= 0.0)) continue;
-    const double half = -0.5 * (line + std::copysign(std::sqrt(root), line));
-    for (double part : {half / square, a / half}) {
-      if (part > 0.0 && part < 1.0) look(from + part * all);
-    }
-  }
+  for (double t : heights.basis().Breaks()) look(t);
+  for (double t : TurnsOf(heights, found.way)) look(t);
   return found;
 }
 

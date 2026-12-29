@@ -175,6 +175,32 @@ TEST_CASE("A skin passes through the sections of its body", "[body]") {
   }
 }
 
+TEST_CASE("How a body bends along its length has no steps at its sections", "[body]") {
+  const Body body{{At(0, Round(40)), At(60, Super(90, 70, 2.5, 3)), At(150, Super(110, 80, 3, 2.2)),
+                   At(300, Super(100, 90, 2.2, 2.5)), At(420, Round(60)), At(500, Round(30))},
+                  false,
+                  {},
+                  {}};
+  const auto part = BuildBody(body, kTolerance, "body");
+  REQUIRE(part);
+  for (const Patch& patch : part->patches) {
+    const Surface& skin = patch.surface;
+    REQUIRE(skin.v().degree() == 3);
+    const std::vector<double> breaks = skin.v().Breaks();
+    REQUIRE(breaks.size() == 4);  // Of the sections between its ends all but the first and last.
+    for (std::size_t i = 1; i + 1 < breaks.size(); ++i) {
+      const double step = 1e-6;
+      const Vec3 before = skin.At(0.3, breaks[i] - step).vv,
+                 after = skin.At(0.3, breaks[i] + step).vv;
+      // It changes evenly on both sides, so over so short a way by as small a share of what it does
+      // over a whole span.
+      const Vec3 far = skin.At(0.3, breaks[i - 1]).vv - skin.At(0.3, breaks[i + 1]).vv;
+      const double spans = std::min(breaks[i] - breaks[i - 1], breaks[i + 1] - breaks[i]);
+      CHECK(Length(after - before) <= 10.0 * step / spans * (Length(far) + Length(before)));
+    }
+  }
+}
+
 TEST_CASE("A ball rounds the ends of a round body to a torus", "[body]") {
   const double ball = GENERATE(3.0, 10.0, 19.0);
   const Part part = Built({{At(0, Round(40)), At(100, Round(40))}, false, {{}, ball}, {{}, ball}});

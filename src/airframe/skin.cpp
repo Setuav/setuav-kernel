@@ -64,16 +64,14 @@ Result<Skin> Skin::Through(std::vector<BodySection> sections, bool straight, dou
   }
   auto at = skin.Apart(tolerance);
   if (!at) return at.error();
-  // As many inner knots as fit, spread evenly over the sections.
-  std::vector<double> knots(3, 0.0);
-  for (std::size_t i = 1; i + 2 < count; ++i) {
-    const double place = static_cast<double>(i * (count - 1)) / static_cast<double>(count - 2);
-    const auto before = static_cast<std::size_t>(place);
-    const double part = place - static_cast<double>(before);
-    knots.push_back((1.0 - part) * (*at)[before] + part * (*at)[before + 1]);
-  }
-  knots.insert(knots.end(), 3, 1.0);
-  if (auto error = skin.Add(0, *std::move(at), Basis::Make(2, std::move(knots)))) return *error;
+  // Cubic, so that its bend has no steps, with a knot at every section but the two beside its ends
+  // (de Boor, A Practical Guide to Splines, revised edition, chapter IV); through three a parabola.
+  const std::size_t degree = std::min<std::size_t>(3, count - 1);
+  std::vector<double> knots(degree + 1, 0.0);
+  for (std::size_t i = 2; i + 2 < count; ++i) knots.push_back((*at)[i]);
+  knots.insert(knots.end(), degree + 1, 1.0);
+  auto along = Basis::Make(static_cast<int>(degree), std::move(knots));
+  if (auto error = skin.Add(0, *std::move(at), std::move(along))) return *error;
   return skin;
 }
 
