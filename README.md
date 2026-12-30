@@ -1,5 +1,7 @@
 # Setuav Kernel
 
+> Not released yet.
+
 **Setuav Kernel** is a C++20 geometry kernel for the outer surfaces (Outer Mold Line, OML) of UAVs. It makes them as NURBS from the shapes that an aircraft is designed with, and hands them on in one file. [Setuav Studio](https://github.com/Setuav/Studio) takes all its surfaces from it: those on the screen, those that analyses mesh, and those that become solids.
 
 It has no dependencies, throws no exceptions, and stays within a tolerance that you set (0.01 mm unless you say otherwise).
