@@ -8,16 +8,10 @@
 
 namespace setuav::airframe {
 
-// How fast the skin opens at its rim away from the tip of a dome, against a cone from there: 1
-// along the cone, 0 where it runs straight back. The dome meets it without a sharp line.
-double OpeningAt(const Rib::Place& rim, core::Vec3 tip);
-
-// Whether a dome can open as fast as that.
-bool Opens(double opening);
-
-// The control points of a dome's cubic from its tip to a place on the rim, the last one left out:
-// flat at the tip, and opening as fast as the skin at the rim.
-std::vector<core::Vec3> DomeTo(core::Vec3 rim, core::Vec3 tip, double opening);
+// The control points of a dome's cubic from its tip to a place on the `rim` of the skin, the last
+// one left out: flat at the tip, and at the rim along the skin, which leaves it that `way`. So the
+// dome meets the skin without a sharp line, whatever the outline of the rim is.
+std::vector<core::Vec3> DomeTo(core::Vec3 rim, core::Vec3 way, core::Vec3 tip);
 
 // The arcs that round an edge at one place around it, as cubics from the flat end to the skin.
 struct Arcs {

@@ -56,7 +56,9 @@ struct Edge {
   std::variant<Flat, Arc, Oval> shape;
   double from = 0.0, to = 1.0;
 
-  OutlinePoint At(double s) const;
+  // Between two sides that cave in towards a sharp corner no `ball` of that radius goes all the
+  // way: from where it stops on, `along` stays as it is there. Without a ball it is the exact one.
+  OutlinePoint At(double s, double ball = 0.0) const;
   Edge Part(double start, double end) const;
 };
 

@@ -50,9 +50,9 @@ class Skin {
 
   // The places on a strip where edges of the outlines meet, from 0 to 1.
   std::vector<double> Breaks(std::size_t strip) const;
-  // The place `u` along a strip on the outline of a section.
-  core::Moving On(std::size_t section, std::size_t strip, double u) const;
-  Rib RibAt(const Run& run, std::size_t strip, double u) const;
+  // The place `u` along a strip on the outline of a section, as a `ball` of that radius takes it.
+  core::Moving On(std::size_t section, std::size_t strip, double u, double ball = 0.0) const;
+  Rib RibAt(const Run& run, std::size_t strip, double u, double ball = 0.0) const;
   // Which way the plane of a section looks: along the body.
   core::Vec3 Facing(std::size_t section) const { return frames_[section].x; }
 

@@ -155,22 +155,23 @@ std::vector<double> Skin::Breaks(std::size_t strip) const {
   return breaks;
 }
 
-Moving Skin::On(std::size_t section, std::size_t strip, double u) const {
+Moving Skin::On(std::size_t section, std::size_t strip, double u, double ball) const {
   const Outline& outline = outlines_[section];
   const Frame& frame = frames_[section];
   if (outline.edges.empty()) return {frame.at, {}};
   const auto [first, count] = strips_[strip];
   const double place = u * static_cast<double>(count);
   const std::size_t edge = std::min(static_cast<std::size_t>(place), count - 1);
-  const OutlinePoint point = outline.edges[first + edge].At(place - static_cast<double>(edge));
+  const OutlinePoint point =
+      outline.edges[first + edge].At(place - static_cast<double>(edge), ball);
   return {frame.at + point.place.y * frame.y + point.place.z * frame.z,
           static_cast<double>(count) * (point.along.y * frame.y + point.along.z * frame.z)};
 }
 
-Rib Skin::RibAt(const Run& run, std::size_t strip, double u) const {
+Rib Skin::RibAt(const Run& run, std::size_t strip, double u, double ball) const {
   Rib rib{&*run.along, std::vector<Vec3>(run.count), std::vector<Vec3>(run.count)};
   for (std::size_t k = 0; k < run.count; ++k) {
-    const Moving on = On(run.first + k, strip, u);
+    const Moving on = On(run.first + k, strip, u, ball);
     for (std::size_t j = 0; j < run.count; ++j) {
       const double share = run.shares[j * run.count + k];
       rib.points[j] += share * on.place;

@@ -272,28 +272,94 @@ TEST_CASE("A ball larger than the corners of a box turns them sharp towards its 
 
 TEST_CASE("A dome closes a skin at its tip without a sharp line", "[body]") {
   const double dome = GENERATE(0.6, 1.0, 1.4);
-  const Part part =
-      Built({{At(0, Point()), At(60, Round(50)), At(200, Round(60)), At(300, Point())},
-             false,
-             {dome, 0.0},
-             {}});
+  // Seen from a tip that is off its middle, a hollow outline runs along the way to it somewhere.
+  const double off_middle = GENERATE(0.0, -10.0, 10.0);
+  const Profile outline =
+      GENERATE(Round(1), Box(1, 1, 0.2), Super(1, 1, 0.9, 2), Super(1, 1, 0.4, 0.4));
+  const auto large = [&](double size) {
+    Profile sized = outline;
+    for (auto& [name, value] : sized.sizes) {
+      if (name != "top_n" && name != "bottom_n") value *= size;
+    }
+    return sized;
+  };
+  const Part part = Built({{At(0, Point(), off_middle), At(60, large(50)), At(200, large(60)),
+                            At(300, Point(), off_middle)},
+                           false,
+                           {dome, 0.0},
+                           {}});
   CHECK(part.ends[0] == End::kPoint);
   CHECK(part.ends[1] == End::kPoint);
-  const Surface &front = PatchOf(part, "body/front/0").surface,
-                &skin = PatchOf(part, "body/skin/0").surface;
+  const auto strip = static_cast<std::size_t>(GENERATE(0, 1, 2, 3));
+  if (strip * 3 >= part.patches.size()) return;
+  const Surface &front = PatchOf(part, "body/front/" + std::to_string(strip)).surface,
+                &skin = PatchOf(part, "body/skin/" + std::to_string(strip)).surface;
   for (double u : Places(front.u(), 4)) {
-    CHECK(Length(front.At(u, 0.0).place) == 0.0);
+    CHECK(Length(front.At(u, 0.0).place - Vec3{0.0, 0.0, off_middle}) <= front.off().place);
     // Blunt at the tip.
     const SurfacePoint tip = front.At(u, 0.0);
     CHECK(std::abs(tip.v.x) <= front.off().v);
     const SurfacePoint before = front.At(u, 1.0), after = skin.At(u, 0.0);
-    CHECK(before.place.x == after.place.x);
+    CHECK(Length(before.place - after.place) <= front.off().place + skin.off().place);
     const double off = Length(Cross(before.v, after.v)) / (Length(before.v) * Length(after.v));
     // A handle of the dome is off by a tolerance at most, over its length.
     CHECK(off <= 3.0 * 2.0 * kTolerance / Length(before.v) + skin.off().v / Length(after.v));
   }
   for (const SharedEdge& edge : part.edges) {
-    if (edge.between[0].find("front") != std::string::npos) CHECK_FALSE(edge.sharp);
+    const bool onwards = edge.between[1].find("/skin/") != std::string::npos;
+    if (onwards && edge.between[0].find("/front/") != std::string::npos) CHECK_FALSE(edge.sharp);
+  }
+}
+
+TEST_CASE("A section that caves in is drawn as its equation says", "[body]") {
+  const double top = GENERATE(0.1, 0.5, 0.9, 0.99), bottom = GENERATE(0.5, 1.0, 2.0);
+  // Among ovals, and where it faces the flats and corners of a box.
+  const Profile other = GENERATE(Round(70), Box(80, 60, 12));
+  const Profile hollow = Super(120, 100, top, bottom);
+  const Part part = Built({{At(0, other), At(250, hollow), At(500, other)}, false, {}, {}});
+  std::size_t strips = 0;
+  for (const Station& station : part.skeleton.stations) {
+    if (!station.position || station.position->x != 250.0) continue;
+    for (const Patch& patch : part.patches) {
+      if (patch.id.find("/skin/") == std::string::npos) continue;
+      ++strips;
+      for (double u : Places(patch.surface.u(), 4)) {
+        const Vec3 place = patch.surface.At(u, station.v).place;
+        const double y = std::abs(place.y), z = std::abs(place.z);
+        // The outline goes by it within the tolerance if it does so on the way to the middle or
+        // away from it: a place that much nearer to both axes lies inside, one farther outside.
+        const auto near = [&](double n) {
+          const auto inside = [&](double by) {
+            return std::pow(std::max(y + by, 0.0) / 60.0, n) +
+                       std::pow(std::max(z + by, 0.0) / 50.0, n) <=
+                   1.0;
+          };
+          return inside(-kTolerance) && !inside(kTolerance);
+        };
+        const bool above = place.z > 0.0;
+        CHECK((near(above ? top : bottom) || (z <= kTolerance && near(above ? bottom : top))));
+      }
+    }
+  }
+  CHECK(strips >= 4);
+}
+
+TEST_CASE("A ball rounds the ends of a body that caves in without leaving it", "[body]") {
+  const double top = GENERATE(0.5, 0.7, 0.9, 0.99, 1.0), bottom = GENERATE(0.5, 0.99, 2.0);
+  const double radius = GENERATE(3.0, 10.0, 40.0);
+  const Profile end = Super(120, 100, top, bottom);
+  const Part part = Built({{At(0, end), At(200, end), At(500, end)}, false, {{}, radius}, {}});
+  for (const Patch& patch : part.patches) {
+    for (double u : Places(patch.surface.u(), 2)) {
+      for (double v : Places(patch.surface.v(), 2)) {
+        const Vec3 place = patch.surface.At(u, v).place;
+        CHECK(place.x >= -kTolerance);
+        const double n = place.z > 0.0 ? top : bottom;
+        const double y = std::max(std::abs(place.y) - 2.0 * kTolerance, 0.0) / 60.0,
+                     z = std::max(std::abs(place.z) - 2.0 * kTolerance, 0.0) / 50.0;
+        CHECK(std::pow(y, n) + std::pow(z, n) <= 1.0);
+      }
+    }
   }
 }
 
@@ -345,7 +411,7 @@ TEST_CASE("Bodies of any outlines build a surface that the contract holds", "[bo
       case 1:
         return Box(wide, high, radius);
       case 2:
-        return Super(wide, high, between(1.0, 8.0), between(1.0, 8.0));
+        return Super(wide, high, between(0.1, 8.0), between(0.1, 8.0));
       case 3:
         return {"ellipse", {{"width", wide}, {"height", high}}};
       case 4:

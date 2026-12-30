@@ -32,8 +32,6 @@ constexpr double kMostOfSide = 0.49;
 constexpr int kUnfoldings = 4;
 // How much of a flat end, and of the length of the body, a ball takes at most.
 constexpr double kMostOfEnd = 0.98, kMostOfLength = 0.49;
-// By which power of the distance a dome loses what a corner in its rim changes.
-constexpr int kCornerFades = 4;
 
 // A section that the skin runs through.
 struct Station {
@@ -290,10 +288,8 @@ struct Ending {
   double farthest = 0.0;                // Where the ball touches the skin the farthest from there.
   double until = 0.0;                   // Where the patch that leads on ends.
   std::vector<double> steps{0.0, 1.0};  // The knots of that, from where the ball touches.
-  bool opens = true;                    // Whether the dome can meet the skin.
 
   // At the start and at the end of each strip, and what strips that meet there agree on.
-  std::vector<double> opening_starts, opening_ends, openings;
   std::vector<Arcs> starts, ends, meetings;
   std::vector<std::optional<Vec3>> tips;  // Where a corner tighter than the ball turns sharp.
 
@@ -378,9 +374,6 @@ class Builder {
   }
 
   Result<Part> Build() {
-    for (Ending* end : {&front_, &rear_}) {
-      if (end->tip) OpenDome(*end);
-    }
     double front = RadiusFor(front_, body_.front), rear = RadiusFor(rear_, body_.rear);
     while (true) {
       SetBall(front_, front);
@@ -402,19 +395,6 @@ class Builder {
     return (strip + skin_.strips() - 1) % skin_.strips();
   }
   std::size_t After(std::size_t strip) const { return (strip + 1) % skin_.strips(); }
-
-  void OpenDome(Ending& end) const {
-    for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
-      const auto opening = [&](double u) {
-        return OpeningAt(skin_.RibAt(RunOf(end), strip, u).At(end.at), *end.tip);
-      };
-      end.opening_starts.push_back(opening(0.0));
-      end.opening_ends.push_back(opening(1.0));
-    }
-    for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
-      end.openings.push_back(0.5 * (end.opening_ends[Before(strip)] + end.opening_starts[strip]));
-    }
-  }
 
   double RadiusFor(const Ending& end, const BodyEnd& asked) const {
     const Outline& outline = skin_.outlines()[end.section];
@@ -446,7 +426,7 @@ class Builder {
       std::vector<std::pair<Rib, double>> touched;
       for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
         for (double u : skin_.Breaks(strip)) {
-          Rib rib = skin_.RibAt(RunOf(*end), strip, u);
+          Rib rib = skin_.RibAt(RunOf(*end), strip, u, end->ball->radius);
           const auto v = end->ball->Touch(rib, RunOf(*end).at);
           if (!v) return false;
           if (end->Before(end->farthest, *v)) end->farthest = *v;
@@ -525,20 +505,14 @@ class Builder {
       rows[next++] = {place, {kNone, kNone, kNone}};
     };
     // What strips agree on where they meet is lost on the way from there.
-    const auto shared = [u](double own, double start, double end_, double from, double to,
-                            double fades) {
-      return own + std::pow(1.0 - u, fades) * (from - start) + std::pow(u, fades) * (to - end_);
+    const auto shared = [u](double own, double start, double end_, double from, double to) {
+      return own + (1.0 - u) * (from - start) + u * (to - end_);
     };
     const bool inside = u > 0.0 && u < 1.0;
-    const Rib rib = skin_.RibAt(RunOf(end), strip, u);
+    const Rib rib = skin_.RibAt(RunOf(end), strip, u, end.ball ? end.ball->radius : 0.0);
     if (end.tip) {
-      const double from = end.openings[strip], to = end.openings[After(strip)];
       const Rib::Place rim = rib.At(end.at);
-      const double opening = inside ? shared(OpeningAt(rim, *end.tip), end.opening_starts[strip],
-                                             end.opening_ends[strip], from, to, kCornerFades)
-                                    : (u == 0.0 ? from : to);
-      end.opens = end.opens && Opens(opening);
-      for (Vec3 place : DomeTo(rim.place, *end.tip, opening)) put(place);
+      for (Vec3 place : DomeTo(rim.place, end.at == 0.0 ? rim.v : -rim.v, *end.tip)) put(place);
       return;
     }
     const Arcs &from = end.meetings[strip], &to = end.meetings[After(strip)];
@@ -554,7 +528,7 @@ class Builder {
       const Arcs &start = end.starts[strip], &last = end.ends[strip];
       own = end.ball->ArcsTo(rib, *v, end.arcs);
       if (end.tips[strip]) own = Tightened(std::move(own), *end.tips[strip]);
-      own.v = shared(own.v, start.v, last.v, from.v, to.v, 1.0);
+      own.v = shared(own.v, start.v, last.v, from.v, to.v);
       for (std::size_t i = 0; i < own.points.size(); ++i) {
         own.points[i] +=
             (1.0 - u) * (from.points[i] - start.points[i]) + u * (to.points[i] - last.points[i]);
@@ -657,7 +631,7 @@ class Builder {
       bool near = true;
       for (std::size_t i = 0; i + 1 < around.size() && near; ++i) {
         const double u = 0.5 * (around[i] + around[i + 1]);
-        const Rib rib = skin_.RibAt(RunOf(end), strip, u);
+        const Rib rib = skin_.RibAt(RunOf(end), strip, u, end.ball->radius);
         const auto v = end.ball->Touch(rib, RunOf(end).at);
         if (!v) {
           lost_ = true;
@@ -691,7 +665,7 @@ class Builder {
     std::vector<Band> skins;
     for (std::size_t r = 0; r < skin_.runs().size(); ++r) {
       const Run& run = skin_.runs()[r];
-      Band own{NameOf(r), {}, r > 0 ? !skin_.SmoothInto(r) : !front_.opens};
+      Band own{NameOf(r), {}, r > 0 && !skin_.SmoothInto(r)};
       const double from = r == front_.run ? front_.until : 0.0;
       const double to = r == rear_.run ? rear_.until : 1.0;
       for (std::size_t strip = 0; strip < skin_.strips(); ++strip) {
@@ -751,7 +725,7 @@ class Builder {
     if (end.Rows() == 0) return std::nullopt;
     const bool turned = end.at == 1.0;
     const std::string name = turned ? "rear" : "front";
-    Band edge{name, {}, turned && !end.opens}, leading{name + "_lead", {}, false};
+    Band edge{name, {}, false}, leading{name + "_lead", {}, false};
     std::vector<double> knots(4, 0.0);
     for (int i = 1; i < end.arcs; ++i)
       knots.insert(knots.end(), 2, static_cast<double>(i) / end.arcs);

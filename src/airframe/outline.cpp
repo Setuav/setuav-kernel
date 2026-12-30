@@ -22,19 +22,19 @@ double Dot(Planar a, Planar b) { return a.y * b.y + a.z * b.z; }
 double Cross(Planar a, Planar b) { return a.y * b.z - a.z * b.y; }
 double Length(Planar a) { return std::hypot(a.y, a.z); }
 
-OutlinePoint On(const Flat& flat, double s) {
+OutlinePoint On(const Flat& flat, double s, double) {
   const Planar along = flat.end - flat.start;
   return {s == 1.0 ? flat.end : flat.start + s * along, along};
 }
 
-OutlinePoint On(const Arc& arc, double s) {
+OutlinePoint On(const Arc& arc, double s, double) {
   const double angle = arc.from + s * arc.sweep;
   const Planar out{std::cos(angle), std::sin(angle)};
   const Planar place = s == 0.0 ? arc.start : s == 1.0 ? arc.end : arc.centre + arc.radius * out;
   return {place, arc.radius * arc.sweep * Planar{-out.z, out.y}};
 }
 
-OutlinePoint On(const Oval& oval, double s) {
+OutlinePoint On(const Oval& oval, double s, double ball) {
   double part = oval.from + s * oval.turn;
   int quarter = oval.quarter;
   if (part > 1.0) {
@@ -47,15 +47,31 @@ OutlinePoint On(const Oval& oval, double s) {
     way = {oval.a * way.y, oval.b * way.z};
     along = {oval.a * along.y, oval.b * along.z};
   }
-  // It reaches as far in a direction as makes its equation true there.
   const bool above = quarter == 1 || quarter == 2, beside = quarter < 2;
   const double n = above ? oval.top : oval.bottom;
   const double y = std::abs(way.y) / oval.a, z = std::abs(way.z) / oval.b;
+  const double half_y = std::copysign(oval.a, way.y), half_z = std::copysign(oval.b, way.z);
+  if (n < 1.0) {
+    // It caves in between sharp corners on its axes, and runs along those there. Turning evenly it
+    // would leave the corners with a speed that has no end, so its places are those that face the
+    // straight line between them: `|y / a|^n` is the share that this has of the y axis.
+    const double both = y + z;
+    const double turns =
+        ((beside ? along.y : -along.y) / oval.a * z - (above ? along.z : -along.z) / oval.b * y) /
+        (n * both * both);
+    // Where a side is a ball's radius from an axis, the ball fits no nearer to the corner there.
+    const auto held = [&](double share, double half) {
+      return std::pow(std::max(share, std::min(std::pow(ball / half, n), 0.5)), 1.0 / n - 1.0);
+    };
+    return {{half_y * std::pow(y / both, 1.0 / n), half_z * std::pow(z / both, 1.0 / n)},
+            {half_y * held(y / both, oval.a) * turns, -half_z * held(z / both, oval.b) * turns}};
+  }
+  // It reaches as far in a direction as makes its equation true there.
   const double most = std::max(y, z);
   const double size = most * std::pow(std::pow(y / most, n) + std::pow(z / most, n), 1.0 / n);
   const double grows = std::pow(y / size, n - 1.0) * (beside ? along.y : -along.y) / oval.a +
                        std::pow(z / size, n - 1.0) * (above ? along.z : -along.z) / oval.b;
-  const Planar place = (1.0 / size) * way;
+  const Planar place{half_y * (y / size), half_z * (z / size)};
   return {place, (1.0 / size) * along - (grows / size) * place};
 }
 
@@ -152,7 +168,7 @@ Result<Outline> Around(std::vector<Corner> corners) {
       for (int axis = -4; axis <= 4; ++axis) {
         const double s = (0.5 * pi * axis - turn.arc->from) / turn.arc->sweep;
         if (!(s > 0.0 && s < 1.0)) continue;
-        const Planar place = On(*turn.arc, s).place;
+        const Planar place = On(*turn.arc, s, 0.0).place;
         least = {std::min(least.y, place.y), std::min(least.z, place.z)};
         most = {std::max(most.y, place.y), std::max(most.z, place.z)};
       }
@@ -208,26 +224,31 @@ std::optional<OvalSizes> OvalOf(const Profile& profile) {
 }
 
 // The quarters of an oval from the bottom, for `whole` ones; else its eighths from the one on its
-// +y side, cut where an ellipse is at the odd multiples of a sixteenth of its turn.
+// +y side, cut where an ellipse is at the odd multiples of a sixteenth of its turn, and at its
+// corners.
 Outline Round(const OvalSizes& oval, bool whole) {
   Outline outline;
   outline.width = 2.0 * oval.a;
   outline.height = 2.0 * oval.b;
+  // Whether it has a corner where a quarter starts.
+  const auto sharp = [&](int quarter) {
+    const double n = quarter == 0   ? oval.bottom
+                     : quarter == 2 ? oval.top
+                                    : std::min(oval.top, oval.bottom);
+    return n <= 1.0;
+  };
   if (whole) {
     for (int quarter = 0; quarter < 4; ++quarter) {
       outline.edges.push_back(
           {Oval{oval.a, oval.b, oval.top, oval.bottom, quarter, 0.0, 1.0, true}});
-      const double n = quarter == 0   ? oval.bottom
-                       : quarter == 2 ? oval.top
-                                      : std::min(oval.top, oval.bottom);
-      outline.corners.push_back(n <= 1.0);
+      outline.corners.push_back(sharp(quarter));
     }
     return outline;
   }
   // How far into a right angle, from the y axis, the first cut above it is seen: rounded so that
   // what is added to it here is exact, and an eighth starts where the one before it ends.
   const auto cut = [](double n) {
-    return 1.0 + std::atan(std::pow(std::tan(pi / 8.0), 2.0 / n)) / (0.5 * pi) - 1.0;
+    return 1.0 + std::atan(std::pow(std::tan(pi / 8.0), 2.0 / std::max(n, 1.0))) / (0.5 * pi) - 1.0;
   };
   const double top = cut(oval.top), bottom = cut(oval.bottom);
   // From the bottom: the parts of the quarters that eighths end at.
@@ -238,9 +259,18 @@ Outline Round(const OvalSizes& oval, bool whole) {
     const bool across = eighth % 2 == 0;
     const double from = ends[quarter][across ? 1 : 0];
     const double to = across ? 1.0 + ends[(quarter + 1) % 4][0] : ends[quarter][1];
-    outline.edges.push_back(
-        {Oval{oval.a, oval.b, oval.top, oval.bottom, quarter, from, to - from, false}});
+    const auto piece = [&](int in, double start, double end) {
+      outline.edges.push_back(
+          {Oval{oval.a, oval.b, oval.top, oval.bottom, in, start, end - start, false}});
+    };
     outline.corners.push_back(false);
+    if (across && sharp((quarter + 1) % 4)) {
+      piece(quarter, from, 1.0);
+      piece((quarter + 1) % 4, 0.0, to - 1.0);
+      outline.corners.push_back(true);
+    } else {
+      piece(quarter, from, to);
+    }
   }
   return outline;
 }
@@ -436,30 +466,42 @@ double BendAt(const Oval& oval, double n, double part) {
   return steep * steep * steep / (bend(y, oval.a) * fz * fz + bend(z, oval.b) * fy * fy);
 }
 
+// The least of `value` between two places, of which it has one at most: a search by the golden
+// section.
+template <class Value>
+double LeastOf(const Value& value, double low, double high) {
+  const double golden = std::numbers::phi - 1.0;
+  double a = high - golden * (high - low), b = low + golden * (high - low);
+  double at_a = value(a), at_b = value(b), least = std::min(value(low), value(high));
+  while (low < a && a < b && b < high) {
+    if (at_a < at_b) {
+      high = b, b = a, at_b = at_a;
+      a = high - golden * (high - low);
+      at_a = value(a);
+    } else {
+      low = a, a = b, at_a = at_b;
+      b = low + golden * (high - low);
+      at_b = value(b);
+    }
+  }
+  return std::min({least, at_a, at_b});
+}
+
 double LargestIn(const Oval& oval, double tolerance) {
   double least = INFINITY;
   for (const double n : {oval.top, oval.bottom}) {
-    if (n <= 1.0) continue;  // It does not bend outwards.
-    // The parts nearer than the tolerance to where it crosses an axis are not seen.
-    double low = std::min(tolerance / oval.b / (0.5 * pi), 0.5);
-    double high = std::max(1.0 - tolerance / oval.a / (0.5 * pi), 0.5);
-    least = std::min({least, BendAt(oval, n, low), BendAt(oval, n, high)});
-    // Between them it has one tightest place at most: a search by the golden section.
-    const double golden = std::numbers::phi - 1.0;
-    double a = high - golden * (high - low), b = low + golden * (high - low);
-    double at_a = BendAt(oval, n, a), at_b = BendAt(oval, n, b);
-    while (low < a && a < b && b < high) {
-      if (at_a < at_b) {
-        high = b, b = a, at_b = at_a;
-        a = high - golden * (high - low);
-        at_a = BendAt(oval, n, a);
-      } else {
-        low = a, a = b, at_a = at_b;
-        b = low + golden * (high - low);
-        at_b = BendAt(oval, n, b);
-      }
+    if (n <= 1.0) {
+      // It does not bend outwards, so a ball fits as long as it reaches its sides from the middle.
+      const Oval side{oval.a, oval.b, n, n, 1, 0.0, 1.0, false};
+      least = std::min(
+          least, LeastOf([&](double part) { return Length(On(side, part, 0.0).place); }, 0.0, 1.0));
+      continue;
     }
-    least = std::min({least, at_a, at_b});
+    // The parts nearer than the tolerance to where it crosses an axis are not seen.
+    const double low = std::min(tolerance / oval.b / (0.5 * pi), 0.5);
+    const double high = std::max(1.0 - tolerance / oval.a / (0.5 * pi), 0.5);
+    // Between them it has one tightest place at most.
+    least = std::min(least, LeastOf([&](double part) { return BendAt(oval, n, part); }, low, high));
   }
   return least;
 }
@@ -474,9 +516,9 @@ Turned InQuarter(int quarter, double part) {
   return {way, 0.5 * pi * Planar{-way.z, way.y}};
 }
 
-OutlinePoint Edge::At(double s) const {
+OutlinePoint Edge::At(double s, double ball) const {
   const double at = s == 0.0 ? from : s == 1.0 ? to : from + s * (to - from);
-  OutlinePoint point = std::visit([at](const auto& own) { return On(own, at); }, shape);
+  OutlinePoint point = std::visit([&](const auto& own) { return On(own, at, ball); }, shape);
   point.along = (to - from) * point.along;
   return point;
 }

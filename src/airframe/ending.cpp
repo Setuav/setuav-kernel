@@ -10,9 +10,6 @@ using namespace core;
 
 namespace {
 
-// How far inwards and outwards a dome opens at its rim at most.
-constexpr double kInwards = -1.0, kOutwards = 10.0;
-
 // How long the handles of a cubic are that stands for `angle` of a circle of radius 1.
 double HandleFor(double angle) { return 4.0 / 3.0 * std::tan(0.25 * angle); }
 
@@ -25,27 +22,28 @@ double OffCircle(double angle) {
 
 }  // namespace
 
-// So fast that the spoke from the tip, that much steeper, lies in the plane that touches the skin.
-double OpeningAt(const Rib::Place& rim, Vec3 tip) {
-  const Vec3 normal = Cross(rim.u, rim.v), spoke = rim.place - tip;
-  const double back = -normal.x * spoke.x, out = normal.y * spoke.y + normal.z * spoke.z;
-  if (out > 0.0) return back / out;
-  return back > 0.0 ? kOutwards : back < 0.0 ? kInwards : 0.0;
-}
-
-bool Opens(double opening) { return kInwards <= opening && opening <= kOutwards; }
-
-std::vector<Vec3> DomeTo(Vec3 rim, Vec3 tip, double opening) {
-  opening = std::clamp(opening, kInwards, kOutwards);
+std::vector<Vec3> DomeTo(Vec3 rim, Vec3 way, Vec3 tip) {
+  const Vec3 spoke = rim - tip;
+  // What part of the spoke the skin goes on by along the body and across it. The second against the
+  // first says how fast it opens: 1 along a cone from the tip, 0 where it runs straight back.
+  const double across = spoke.y * spoke.y + spoke.z * spoke.z;
+  const double back = way.x / spoke.x;
+  const double out = across > 0.0 ? (way.y * spoke.y + way.z * spoke.z) / across : 0.0;
   // The straighter back the skin runs, the nearer to a quarter of an ellipse; else a cubic by the
   // distance from the tip. Neither passes the tip.
   const double quarter = HandleFor(0.5 * std::numbers::pi);
-  const double blunt = std::clamp(1.0 - 3.0 * opening, 0.0, 1.0);
-  const double reach = blunt > 0.0 ? 1.0 - (1.0 - quarter) * blunt : 1.0 / (3.0 * opening);
-  const double by_tip = (1.0 - blunt) / 3.0 + blunt * quarter, by_rim = 1.0 - opening * reach;
-  const Vec3 spoke = rim - tip;
-  return {tip, tip + Vec3{0.0, by_tip * spoke.y, by_tip * spoke.z},
-          tip + Vec3{(1.0 - reach) * spoke.x, by_rim * spoke.y, by_rim * spoke.z}};
+  double blunt = 0.0, reach = 0.0;
+  if (3.0 * out > back) {
+    reach = 1.0 / (3.0 * out);
+  } else if (-out > back) {
+    blunt = 1.0;
+    reach = quarter / -out;
+  } else if (back > 0.0) {
+    blunt = std::min(1.0 - 3.0 * out / back, 1.0);
+    reach = (1.0 - (1.0 - quarter) * blunt) / back;
+  }
+  const double by_tip = (1.0 - blunt) / 3.0 + blunt * quarter;
+  return {tip, tip + Vec3{0.0, by_tip * spoke.y, by_tip * spoke.z}, rim - reach * way};
 }
 
 double Ball::Deep(const Rib& rib, double v) const {
