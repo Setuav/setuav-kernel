@@ -1,6 +1,7 @@
 #include "setuav/airframe/lines_body.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -9,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/root.h"
 #include "../core/rounding.h"
 #include "course.h"
 #include "outline.h"
@@ -60,7 +62,7 @@ Reach ReachOf(Planar way, Planar turn, Moved roundness, bool flat) {
   const double shrinks =
       beside ? std::copysign(1.0, way.z) * turn.z : std::copysign(1.0, way.y) * turn.y;
   const double share = least / most, log = share > 0.0 ? std::log(share) : 0.0;
-  const double before = std::pow(share, n - 1.0), power = share * before, sum = 1.0 + power;
+  const double before = std::pow(share, n - 1.0), power = std::pow(share, n), sum = 1.0 + power;
   const double out = 1.0 / (most * std::pow(sum, 1.0 / n));
   // How the logarithm of what the reach is one over changes with the direction, and with `n`.
   const double turned = (grows + before * shrinks) / (most * sum);
@@ -73,16 +75,102 @@ Reach ReachOf(Planar way, Planar turn, Moved roundness, bool flat) {
   return {out, -out * turned, out * by_n * n_along, -out * (by_n * turned + turned_by_n) * n_along};
 }
 
-// The width, the height and the corners of a body where its length is at some pace.
+// A place of a section around its middle, for one as wide as high of half size 1, and how it moves
+// along `u`, along `v` and by both.
+struct Around {
+  Planar place, u, v, uv;
+};
+
+// The same super-ellipse where it caves in, with an exponent up to 1. Seen from its middle it would
+// leave its corners on the axes at a speed that has no end, so its places are those that face the
+// straight line between these: that has a share of each axis, to which the exponent belongs.
+Around Hollow(Planar way, Planar turn, Moved roundness) {
+  const double y = std::abs(way.y), z = std::abs(way.z), both = y + z;
+  const double turned =
+      (std::copysign(1.0, way.y) * turn.y * z - std::copysign(1.0, way.z) * turn.z * y) /
+      (both * both);
+  // One over the exponent, from n = -ln 2 / ln(corner).
+  const double corner = CornerOf(roundness.value), power = -std::log2(corner);
+  const double more = kEllipseCorner / 100.0 * roundness.along / (corner * std::numbers::ln2);
+  struct Side {
+    double at, u, v, uv;
+  };
+  const auto side = [&](double share, double by) {
+    const double log = share > 0.0 ? std::log(share) : 0.0;
+    const double at = std::pow(share, power), steep = std::pow(share, power - 1.0);
+    return Side{at, power * steep * by, at * log * more, steep * by * (1.0 + power * log) * more};
+  };
+  const Side a = side(y / both, turned), b = side(z / both, -turned);
+  const double to_y = std::copysign(1.0, way.y), to_z = std::copysign(1.0, way.z);
+  return {{to_y * a.at, to_z * b.at},
+          {to_y * a.u, to_z * b.u},
+          {to_y * a.v, to_z * b.v},
+          {to_y * a.uv, to_z * b.uv}};
+}
+
+Around Bulging(Planar way, Planar turn, Moved roundness, bool flat) {
+  const Reach reach = ReachOf(way, turn, roundness, flat);
+  return {reach.out * way, reach.out * turn + reach.u * way, reach.v * way,
+          reach.v * turn + reach.uv * way};
+}
+
+// The roundness of a diamond.
+constexpr double kDiamond = 50.0 / kEllipseCorner;
+
+// Where `line` goes through `value`.
+std::vector<double> Crossings(const Line& line, double value) {
+  std::vector<double> found;
+  const std::vector<LinePoint>& points = line.points();
+  for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+    const Arm after = *line.After(i), before = *line.Before(i + 1);
+    const double x[] = {points[i].x, points[i].x + after.x, points[i + 1].x + before.x,
+                        points[i + 1].x};
+    const double y[] = {points[i].value - value, points[i].value + after.value - value,
+                        points[i + 1].value + before.value - value, points[i + 1].value - value};
+    const auto at = [](const double (&of)[4], double t) {
+      const double s = 1.0 - t;
+      return Sloped{s * s * s * of[0] + 3.0 * s * t * (s * of[1] + t * of[2]) + t * t * t * of[3],
+                    3.0 * (s * s * (of[1] - of[0]) + 2.0 * s * t * (of[2] - of[1]) +
+                           t * t * (of[3] - of[2]))};
+    };
+    // It turns where its slope, a s² + 2 b s t + c t², is 0; between those it rises or falls.
+    const double a = y[1] - y[0], b = y[2] - y[1], c = y[3] - y[2];
+    std::vector<double> turns{0.0};
+    if (const double root = b * b - a * c; root > 0.0) {
+      const double far = -(b + std::copysign(std::sqrt(root), b));
+      for (const auto& [s, t] : {std::pair(far, a), std::pair(c, far)}) {
+        if (s * t > 0.0) turns.push_back(t / (s + t));
+      }
+    }
+    turns.push_back(1.0);
+    std::sort(turns.begin(), turns.end());
+    for (std::size_t n = 0; n + 1 < turns.size(); ++n) {
+      const double from = at(y, turns[n]).value, to = at(y, turns[n + 1]).value;
+      if (!(from * to < 0.0)) continue;
+      const double way = from < 0.0 ? 1.0 : -1.0;
+      const auto rising = [&](double t) {
+        const Sloped here = at(y, t);
+        return Sloped{way * here.value, way * here.slope};
+      };
+      found.push_back(
+          at(x, RootOf(rising, turns[n], turns[n + 1], 0.5 * (turns[n] + turns[n + 1]))).value);
+    }
+  }
+  return found;
+}
+
+// The width, the heights over and under where it is that wide, and the corners of a body where its
+// length is at some pace.
 struct Cross {
   double x, x_along;
-  Moved half_width, half_height, middle, top_roundness, bottom_roundness;
+  Moved half_width, over, under, waist, top_roundness, bottom_roundness;
 };
 
 class Builder {
  public:
   Builder(const LinesBody& body, double tolerance, const std::string& id)
-      : lines_{&body.top, &body.bottom, &body.side, &body.top_roundness, &body.bottom_roundness},
+      : lines_{&body.top,   &body.bottom,        &body.side,
+               &body.waist, &body.top_roundness, &body.bottom_roundness},
         body_(body),
         tolerance_(tolerance) {
     part_.id = id;
@@ -103,7 +191,7 @@ class Builder {
       for (std::size_t strip = 0; strip < strips_.size(); ++strip) {
         const std::size_t before = (strip + strips_.size() - 1) % strips_.size();
         part_.edges.push_back(
-            {{PatchOf(band, before) + ":u1", PatchOf(band, strip) + ":u0"}, strips_.size() > 1});
+            {{PatchOf(band, before) + ":u1", PatchOf(band, strip) + ":u0"}, IsSharp(band, strip)});
         if (band == 0) continue;
         part_.edges.push_back({{PatchOf(band - 1, strip) + ":v1", PatchOf(band, strip) + ":v0"},
                                course_.Sharp(band)});
@@ -126,29 +214,78 @@ class Builder {
   }
 
  private:
-  // The bands along the lines, and the strips, which end at corners that are sharp somewhere.
+  // The bands along the lines, which end where the sides start to cave in, and the strips.
   std::optional<Error> Divide() {
-    auto course = Course::Along(lines_);
-    if (!course) return course.error();
-    course_ = *std::move(course);
-    for (const Line* roundness : {lines_[3], lines_[4]}) {
-      for (std::size_t i = 0; i < roundness->points().size(); ++i) {
-        if (roundness->Square(i)) return Error{"The roundness of a body changes at once"};
+    std::vector<double> cuts;
+    std::array<std::vector<double>, 2> crossings;  // Of the lower and of the upper sides.
+    for (int half : {0, 1}) {
+      crossings[half] = Crossings(half ? body_.top_roundness : body_.bottom_roundness, kDiamond);
+      for (double x : crossings[half]) {
+        const auto beside = [&](double other) { return std::abs(x - other) <= tolerance_; };
+        bool known = std::any_of(cuts.begin(), cuts.end(), beside);
+        for (const Line* line : lines_) {
+          known = known || std::any_of(line->points().begin(), line->points().end(),
+                                       [&](const LinePoint& point) { return beside(point.x); });
+        }
+        if (!known) cuts.push_back(x);
       }
     }
-    const auto sharp = [](const Line& roundness) {
-      // A line stays between its control points.
-      const std::vector<Vec3> points = roundness.AsCurve().points();
-      return std::any_of(points.begin(), points.end(), [](Vec3 point) { return point.y <= 0.0; });
+    auto course = Course::Along(lines_, cuts);
+    if (!course) return course.error();
+    course_ = *std::move(course);
+    for (const Line* of_section : {lines_[3], lines_[4], lines_[5]}) {
+      for (std::size_t i = 0; i < of_section->points().size(); ++i) {
+        if (of_section->Square(i)) return Error{"The sections of a body change at once"};
+      }
+    }
+    bool hollow_above = false, hollow_below = false;
+    for (std::size_t band = 0; band < course_.bands().size(); ++band) {
+      const std::vector<double>& at = course_.bands()[band].at;
+      const Course::Place middle = course_.At(band, 0.5 * (at.front() + at.back()));
+      const auto hollow = [&](const Line& roundness) {
+        return middle.On(roundness).value > kDiamond;
+      };
+      hollow_.push_back({hollow(body_.bottom_roundness), hollow(body_.top_roundness)});
+      // Up to where they start to do so their corners get as sharp as can be.
+      const double from = course_.At(band, at.front()).pace.x,
+                   to = course_.At(band, at.back()).pace.x;
+      const auto comes_to = [&](int half) {
+        return hollow_.back()[half] || std::any_of(crossings[half].begin(), crossings[half].end(),
+                                                   [&](double x) { return x >= from && x <= to; });
+      };
+      sharp_.push_back({comes_to(0), comes_to(1)});
+      hollow_below = hollow_below || hollow_.back()[0];
+      hollow_above = hollow_above || hollow_.back()[1];
+    }
+    // A line stays between its control points.
+    const auto any = [](const Line& line, auto is) {
+      const std::vector<Vec3> points = line.AsCurve().points();
+      return std::any_of(points.begin(), points.end(), [&](Vec3 point) { return is(point.y); });
     };
-    // Around it `u` counts the quarters from the bottom on, so the corners are halfway in these.
-    std::vector<double> cuts;
-    if (sharp(body_.bottom_roundness)) cuts.push_back(0.5);
-    if (sharp(body_.top_roundness)) cuts.insert(cuts.end(), {1.5, 2.5});
-    if (sharp(body_.bottom_roundness)) cuts.push_back(3.5);
-    if (cuts.empty()) cuts.push_back(0.0);
-    for (std::size_t i = 0; i < cuts.size(); ++i) {
-      const double from = cuts[i], to = i + 1 < cuts.size() ? cuts[i + 1] : cuts[0] + 4.0;
+    const auto box = [&](const Line& roundness) {
+      return any(roundness, [](double value) { return value <= 0.0; });
+    };
+    const bool box_above = box(body_.top_roundness), box_below = box(body_.bottom_roundness);
+    // Around it `u` counts the quarters from the bottom on, so the corners of a box are halfway in
+    // these. Those of sides that cave in are where they start, and so is the widest place, beside
+    // which `u` runs at two speeds unless that is halfway up.
+    const bool beside = hollow_above || hollow_below ||
+                        any(body_.waist, [](double value) { return value != 50.0; });
+    std::vector<double> cut_at;
+    const auto cut = [&](double at, bool is) {
+      if (is) cut_at.push_back(at);
+    };
+    cut(0.0, hollow_below);
+    cut(0.5, box_below);
+    cut(1.0, beside);
+    cut(1.5, box_above);
+    cut(2.0, hollow_above);
+    cut(2.5, box_above);
+    cut(3.0, beside);
+    cut(3.5, box_below);
+    if (cut_at.empty()) cut_at.push_back(0.0);
+    for (std::size_t i = 0; i < cut_at.size(); ++i) {
+      const double from = cut_at[i], to = i + 1 < cut_at.size() ? cut_at[i + 1] : cut_at[0] + 4.0;
       std::vector<double> strip{from};
       for (double quarter = std::floor(from) + 1.0; quarter < to; ++quarter)
         strip.push_back(quarter);
@@ -158,18 +295,32 @@ class Builder {
     return std::nullopt;
   }
 
+  // Whether a strip starts at a sharp corner in a band.
+  bool IsSharp(std::size_t band, std::size_t strip) const {
+    const double at = strips_[strip % strips_.size()].front();
+    if (at != std::floor(at)) return true;
+    const auto [below, above] = sharp_[band];
+    return at == 0.0 ? below : at == 2.0 ? above : below || above;
+  }
+
   Cross CrossAt(std::size_t band, double v) const {
     const Course::Place place = course_.At(band, v);
     const auto at = [&](const Line& line) {
       const Passing passing = place.On(line);
       return Moved{passing.value, passing.along};
     };
-    const Moved top = at(body_.top), bottom = at(body_.bottom);
+    const Moved top = at(body_.top), bottom = at(body_.bottom), waist = at(body_.waist);
+    const double height = top.value - bottom.value, higher = top.along - bottom.along;
+    const auto part = [&](double share, double grows) {
+      return Moved{share * height, share * higher + grows * height};
+    };
+    const Moved under = part(waist.value / 100.0, waist.along / 100.0);
     return {place.pace.x,
             place.pace.first,
             at(body_.side),
-            {0.5 * (top.value - bottom.value), 0.5 * (top.along - bottom.along)},
-            {0.5 * (top.value + bottom.value), 0.5 * (top.along + bottom.along)},
+            part(1.0 - waist.value / 100.0, -waist.along / 100.0),
+            under,
+            {bottom.value + under.value, bottom.along + under.along},
             at(body_.top_roundness),
             at(body_.bottom_roundness)};
   }
@@ -179,33 +330,32 @@ class Builder {
     if (v != course_.bands().front().at.front() && v != course_.bands().back().at.back() &&
         !closed_) {
       const std::string place = " at " + Text(here.x) + " mm";
-      if (!(here.half_height.value > 0.0)) {
+      if (!(here.over.value > 0.0 && here.under.value > 0.0)) {
         closed_ = Error{"The top line is not over the bottom line" + place};
       } else if (!(here.half_width.value > 0.0)) {
         closed_ = Error{"The side line leaves the body no width" + place};
       }
     }
-    return [here, this](std::size_t strip, double u) {
+    return [here, band, this](std::size_t strip, double u) {
       const double quarter = std::min(std::floor(u), std::ceil(strips_[strip].back()) - 1.0);
       const auto [way, turn] = InQuarter(static_cast<int>(quarter), u - quarter);
       const bool above = std::fmod(quarter, 4.0) == 1.0 || std::fmod(quarter, 4.0) == 2.0;
       const double start = strips_[strip].front();
-      const Reach reach = ReachOf(way, turn, above ? here.top_roundness : here.bottom_roundness,
-                                  start == 1.5 || start == 3.5);
-      const Planar place = reach.out * way;
-      const Planar around = reach.out * turn + reach.u * way;
-      const Planar along = reach.v * way;
-      const Planar both = reach.v * turn + reach.uv * way;
+      const Moved roundness = above ? here.top_roundness : here.bottom_roundness;
+      const Around at = hollow_[band][above]
+                            ? Hollow(way, turn, roundness)
+                            : Bulging(way, turn, roundness, start == 1.5 || start == 3.5);
       const auto [width, wider] = here.half_width;
-      const auto [height, higher] = here.half_height;
+      const auto [height, higher] = above ? here.over : here.under;
       SurfacePoint point;
-      point.place = {here.x, width * place.y, here.middle.value + height * place.z};
-      point.u = {0.0, width * around.y, height * around.z};
-      point.v = {here.x_along, wider * place.y + width * along.y,
-                 here.middle.along + higher * place.z + height * along.z};
-      point.uv = {0.0, wider * around.y + width * both.y, higher * around.z + height * both.z};
+      point.place = {here.x, width * at.place.y, here.waist.value + height * at.place.z};
+      point.u = {0.0, width * at.u.y, height * at.u.z};
+      point.v = {here.x_along, wider * at.place.y + width * at.v.y,
+                 here.waist.along + higher * at.place.z + height * at.v.z};
+      point.uv = {0.0, wider * at.u.y + width * at.uv.y, higher * at.u.z + height * at.uv.z};
       // The way on from a corner leaps where that starts to be round, so it is not asked for.
-      if (strips_.size() > 1 && (u == start || u == strips_[strip].back())) {
+      if ((u == start && IsSharp(band, strip)) ||
+          (u == strips_[strip].back() && IsSharp(band, strip + 1))) {
         point.u = point.uv = kUnknown;
       }
       return point;
@@ -237,23 +387,22 @@ class Builder {
     part_.skeleton.stations.push_back(std::move(station));
   }
 
-  const Line* lines_[5];
+  const Line* lines_[6];
   const LinesBody& body_;
   double tolerance_;
   Part part_;
   Course course_;
   std::vector<std::vector<double>> strips_;
+  std::vector<std::array<bool, 2>>
+      hollow_;  // Whether the lower and the upper sides cave in, by band.
+  std::vector<std::array<bool, 2>>
+      sharp_;                    // Whether they come to that, so their corners are sharp.
   std::optional<Error> closed_;  // Where the lines enclose nothing.
 };
 
-}  // namespace
-
-double ExponentOf(double roundness) {
-  return std::numbers::ln2 / std::abs(std::log(CornerOf(roundness)));
-}
-
-Result<Line> RoundnessLine(std::vector<LinePoint> points) {
-  for (LinePoint& point : points) point.value = std::clamp(point.value, 0.0, kMostRound);
+// A line through `points` that stays between two values.
+Result<Line> Held(std::vector<LinePoint> points, double low, double high) {
+  for (LinePoint& point : points) point.value = std::clamp(point.value, low, high);
   const auto free = Line::Make(points);
   if (!free) return free;
   for (std::size_t i = 0; i < points.size(); ++i) {
@@ -263,7 +412,7 @@ Result<Line> RoundnessLine(std::vector<LinePoint> points) {
     const auto share = [&](const std::optional<Arm>& arm) {
       if (!arm) return 1.0;
       const double end = point.value + arm->value;
-      const double held = std::clamp(end, 0.0, kMostRound);
+      const double held = std::clamp(end, low, high);
       return held == end ? 1.0 : (held - point.value) / arm->value;
     };
     const double most = std::min(share(before), share(after));
@@ -274,17 +423,37 @@ Result<Line> RoundnessLine(std::vector<LinePoint> points) {
   return Line::Make(std::move(points));
 }
 
+// Whether a line stays between two values.
+bool IsHeld(const Line& line, double low, double high) {
+  // It does between its control points; an arm held at a limit rounds four times.
+  const std::vector<Vec3> points = line.AsCurve().points();
+  const double lost = Rounding(4) * high;
+  return std::all_of(points.begin(), points.end(),
+                     [&](Vec3 point) { return point.y >= low - lost && point.y <= high + lost; });
+}
+
+}  // namespace
+
+double ExponentOf(double roundness) {
+  return std::numbers::ln2 / std::abs(std::log(CornerOf(roundness)));
+}
+
+Result<Line> RoundnessLine(std::vector<LinePoint> points) {
+  return Held(std::move(points), 0.0, kMostRound);
+}
+
+Result<Line> WaistLine(std::vector<LinePoint> points) {
+  return Held(std::move(points), kLowestWaist, kHighestWaist);
+}
+
 Result<Part> BuildLinesBody(const LinesBody& body, double tolerance, const std::string& id) {
   if (!(tolerance > 0.0)) return Error{"A tolerance is above 0"};
-  for (const Line* roundness : {&body.top_roundness, &body.bottom_roundness}) {
-    // A line stays between its control points; an arm held at a limit rounds four times.
-    const Curve curve = roundness->AsCurve();
-    const double lost = Rounding(4) * kMostRound;
-    for (Vec3 point : curve.points()) {
-      if (point.y < -lost || point.y > kMostRound + lost) {
-        return Error{"The corners of a body are no rounder than those of a diamond"};
-      }
-    }
+  if (!IsHeld(body.top_roundness, 0.0, kMostRound) ||
+      !IsHeld(body.bottom_roundness, 0.0, kMostRound)) {
+    return Error{"The corners of a body are not that round"};
+  }
+  if (!IsHeld(body.waist, kLowestWaist, kHighestWaist)) {
+    return Error{"A body is the widest between its top and its bottom line"};
   }
   return Builder(body, tolerance, id).Build();
 }

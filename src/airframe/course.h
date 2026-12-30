@@ -14,8 +14,9 @@ namespace setuav::airframe {
 // by it; elsewhere it goes as far as the length.
 class Course {
  public:
-  // Fails unless the lines start and end at the same places.
-  static core::Result<Course> Along(std::span<const core::Line* const> lines);
+  // Bands end at `cuts` as well. Fails unless the lines start and end at the same places.
+  static core::Result<Course> Along(std::span<const core::Line* const> lines,
+                                    std::span<const double> cuts = {});
 
   const std::vector<core::Band>& bands() const { return bands_; }
   // Whether a line has a corner where a band starts.

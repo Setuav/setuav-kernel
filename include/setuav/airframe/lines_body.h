@@ -10,20 +10,27 @@
 namespace setuav::airframe {
 
 // A body between a top and a bottom line seen from the side, which are its height over its length,
-// and a line seen from above, which is half its width. Two more say in % how round its upper and
-// its lower corners are: 0 is a box, 100 an ellipse, `kMostRound` a diamond. All five start and end
-// at the same places. The body closes to a point where its lines meet at an end; square ones, as a
-// smooth end makes them, close it round.
+// and a line seen from above, which is half its width. `waist` says how high it is that wide, in %
+// of the way from the bottom to the top line. Two more say in % how round its upper and its lower
+// corners are: 0 is a box, 100 an ellipse, 171 a diamond, and past that the sides cave in. All six
+// start and end at the same places. The body closes to a point where its lines meet at an end;
+// square ones, as a smooth end makes them, close it round.
 struct LinesBody {
-  core::Line top, bottom, side, top_roundness, bottom_roundness;
+  core::Line top, bottom, side, waist, top_roundness, bottom_roundness;
 };
 
-// A super-ellipse with an exponent of 1, past which the sides would cave in; a round number.
-constexpr double kMostRound = 170.0;
+// Round numbers. A super-ellipse with an exponent of a little more than one half: down to that the
+// ball that rounds a flat end stays within a section, as measured. And next to the top or the
+// bottom line one half of a body has no height left.
+constexpr double kMostRound = 250.0;
+constexpr double kLowestWaist = 5.0, kHighestWaist = 95.0;
 
 // A line of roundness through `points`, held from 0 to `kMostRound`: an arm that would lead out of
 // that is made flatter, and the one on the other side with it.
 core::Result<core::Line> RoundnessLine(std::vector<core::LinePoint> points);
+
+// The same for a line that says how high a body is the widest.
+core::Result<core::Line> WaistLine(std::vector<core::LinePoint> points);
 
 // The exponent of the super-ellipse whose corner lies `roundness` % of the way that the corner of
 // an ellipse does from that of the box around it to the middle; infinite for a box.

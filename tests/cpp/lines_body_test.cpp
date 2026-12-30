@@ -2,6 +2,7 @@
 #include "setuav/airframe/lines_body.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <limits>
@@ -29,14 +30,47 @@ Line Roundness(std::vector<LinePoint> points) {
   return *std::move(line);
 }
 
+Line Waist(std::vector<LinePoint> points) {
+  auto line = airframe::WaistLine(std::move(points));
+  REQUIRE(line);
+  return *std::move(line);
+}
+
+// How far a place is from a quarter of a super-ellipse whose sides cave in. These get as thin as
+// can be at its corners, so the first order does not do there: it is the nearest place, by thirds.
+double OffHollow(double width, double height, double n, double y, double z) {
+  const auto away = [&](double share) {
+    return std::hypot(width * std::pow(share, 1.0 / n) - y,
+                      height * std::pow(1.0 - share, 1.0 / n) - z);
+  };
+  constexpr int kSteps = 200;
+  int nearest = 0;
+  for (int i = 1; i <= kSteps; ++i) {
+    if (away(1.0 * i / kSteps) < away(1.0 * nearest / kSteps)) nearest = i;
+  }
+  double low = std::max(nearest - 1.0, 0.0) / kSteps,
+         high = std::min(nearest + 1.0, 200.0) / kSteps;
+  for (int i = 0; i < 40; ++i) {
+    const double third = (high - low) / 3.0;
+    if (away(low + third) < away(high - third)) {
+      high -= third;
+    } else {
+      low += third;
+    }
+  }
+  return away(0.5 * (low + high));
+}
+
 // How far a place is from the outline of `body` where that is, to the first order.
 double Off(const LinesBody& body, Vec3 at) {
   const double top = body.top.At(at.x), bottom = body.bottom.At(at.x);
-  const double width = body.side.At(at.x), height = 0.5 * (top - bottom);
-  const double up = at.z - 0.5 * (top + bottom);
+  const double width = body.side.At(at.x), share = body.waist.At(at.x) / 100.0;
+  const double up = at.z - bottom - share * (top - bottom);
+  const double height = (up > 0.0 ? 1.0 - share : share) * (top - bottom);
   const Line& roundness = up > 0.0 ? body.top_roundness : body.bottom_roundness;
   const double y = std::abs(at.y) / width, z = std::abs(up) / height;
   const double most = std::max(y, z), n = airframe::ExponentOf(roundness.At(at.x));
+  if (n < 1.0) return OffHollow(width, height, n, std::abs(at.y), std::abs(up));
   if (std::isinf(n)) {
     const double beside = std::max(std::abs(at.y) - width, 0.0);
     const double above = std::max(std::abs(up) - height, 0.0);
@@ -80,10 +114,11 @@ double MostOff(const LinesBody& body, const Part& part) {
   return most;
 }
 
-LinesBody Pod(double top, double bottom, bool round) {
+LinesBody Pod(double top, double bottom, bool round, double waist = 50.0) {
   return {Through({{0, round ? -8.0 : 20.0, true}, {200, 36.5}, {540, 14, false}}),
           Through({{0, round ? -8.0 : -30.0, true}, {200, -38.6}, {540, -6, false}}),
           Through({{0, round ? 0.0 : 25.0, true}, {150, 50}, {300, 55}, {540, 10, false}}),
+          Waist({{0, 50, false}, {200, waist}, {540, 50, false}}),
           Roundness({{0, 67, false}, {200, top}, {540, 100, false}}),
           Roundness({{0, 58, false}, {200, bottom}, {540, 100, false}})};
 }
@@ -117,6 +152,53 @@ TEST_CASE("A body follows its lines as closely as asked") {
       CHECK(rows->places.size() == rows->around.size() * rows->along.size());
     }
   }
+}
+
+TEST_CASE("A body is the widest where it is told to be, and its sides cave in") {
+  for (bool round : {false, true}) {
+    for (const auto& [top, bottom, waist] : {std::array{82.0, 56.0, 25.0},
+                                             {100.0, 100.0, 95.0},
+                                             {0.0, 100.0, 5.0},
+                                             {250.0, 100.0, 50.0},
+                                             {250.0, 250.0, 50.0},
+                                             {200.0, 0.0, 30.0},
+                                             {170.8, 250.0, 70.0}}) {
+      CAPTURE(round);
+      CAPTURE(top);
+      CAPTURE(bottom);
+      CAPTURE(waist);
+      const LinesBody body = Pod(top, bottom, round, waist);
+      const auto part = airframe::BuildLinesBody(body, kTolerance, "pod");
+      if (!part) FAIL(part.error().message);
+      CHECK(MostOff(body, *part) <= kTolerance);
+      Document document;
+      document.kernel = "test";
+      document.tolerance = kTolerance;
+      document.parts = {*part};
+      document.parts[0].component = document.parts[0].kind = "pod";
+      document.parts[0].matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+      const auto trouble = Check(document);
+      if (trouble) FAIL(trouble->message);
+      const auto rows = RowsWithin(*part, kTolerance);
+      if (!rows) FAIL(rows.error().message);
+      CHECK(rows->stations.size() == 3);
+    }
+  }
+}
+
+TEST_CASE("Only an edge along which the sides cave in is sharp") {
+  const LinesBody lines = Pod(250.0, 100.0, false);
+  const auto part = airframe::BuildLinesBody(lines, kTolerance, "pod");
+  if (!part) FAIL(part.error().message);
+  int sharp = 0;
+  for (const SharedEdge& edge : part->edges) sharp += edge.sharp;
+  CHECK(part->patches.size() ==
+        9);           // It caves in between two bands that do not, in three strips each.
+  CHECK(sharp == 9);  // And in those beside it these edges come to be so.
+  const auto widest = airframe::BuildLinesBody(Pod(82.0, 56.0, false, 25.0), kTolerance, "pod");
+  if (!widest) FAIL(widest.error().message);
+  CHECK(widest->patches.size() == 2);
+  for (const SharedEdge& edge : widest->edges) CHECK_FALSE(edge.sharp);
 }
 
 TEST_CASE("A body whose lines meet between its ends is refused") {

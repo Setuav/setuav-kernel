@@ -2,6 +2,8 @@
 
 from setuav_kernel._kernel import (
     CONTRACT,
+    HIGHEST_WAIST,
+    LOWEST_WAIST,
     MOST_ROUND,
     Airfoil,
     Arm,
@@ -59,12 +61,15 @@ from setuav_kernel._kernel import (
     rows,
     sample,
     steps_within,
+    waist_line,
     wing_edge,
     write,
 )
 
 __all__ = [
     "CONTRACT",
+    "HIGHEST_WAIST",
+    "LOWEST_WAIST",
     "MOST_ROUND",
     "Airfoil",
     "Arm",
@@ -122,6 +127,7 @@ __all__ = [
     "rows",
     "sample",
     "steps_within",
+    "waist_line",
     "wing_edge",
     "write",
 ]

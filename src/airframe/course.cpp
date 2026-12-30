@@ -19,8 +19,8 @@ Pace Course::Span::At(double v) const {
           (first + t * (2.0 * square + 3.0 * t * cube)) / all, bend(t)};
 }
 
-Result<Course> Course::Along(std::span<const Line* const> lines) {
-  std::set<double> stations, corners, square;
+Result<Course> Course::Along(std::span<const Line* const> lines, std::span<const double> cuts) {
+  std::set<double> stations(cuts.begin(), cuts.end()), corners, square;
   for (const Line* line : lines) {
     const std::vector<LinePoint>& points = line->points();
     if (points.front().x != lines[0]->points().front().x ||
@@ -41,7 +41,8 @@ Result<Course> Course::Along(std::span<const Line* const> lines) {
     const bool from = square.contains(start), to = square.contains(end);
     // It runs evenly at a plain end, and from standing still to that takes twice as long.
     const double after = v + (from || to ? 2.0 : 1.0) * (end - start);
-    if (course.spans_.empty() || corners.contains(start) || from) {
+    const bool cut = std::find(cuts.begin(), cuts.end(), start) != cuts.end();
+    if (course.spans_.empty() || corners.contains(start) || from || cut) {
       course.bands_.push_back({{v}});
       course.sharp_.push_back(corners.contains(start));
     }
