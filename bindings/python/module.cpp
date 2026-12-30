@@ -431,7 +431,7 @@ void BindContract(nb::module_& m) {
       .def_ro("part", &Enters::part)
       .def_ro("host", &Enters::host);
 
-  nb::class_<Document>(m, "Document", "The outer surface of an airframe: docs/oml-contract.md.")
+  nb::class_<Document>(m, "Document", "The outer surface of an airframe: OML_CONTRACT.md.")
       .def(
           "__init__",
           [](Document* self, double tolerance, std::vector<Part> parts,

@@ -1,5 +1,5 @@
 #pragma once
-// The outer surface of an airframe as programs hand it to each other: docs/oml-contract.md.
+// The outer surface of an airframe as programs hand it to each other: OML_CONTRACT.md.
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -16,7 +16,7 @@
 namespace setuav::core {
 
 constexpr int kContract = 2;
-// mm; within this OpenCASCADE takes two places for one: docs/oml-contract.md, 7.
+// mm; within this OpenCASCADE takes two places for one: OML_CONTRACT.md.
 constexpr double kOnePlace = 1e-7;
 
 using Matrix = std::array<double, 16>;  // 4 x 4, row by row.

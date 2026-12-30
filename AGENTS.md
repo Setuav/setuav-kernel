@@ -42,7 +42,7 @@ Operating instructions for coding agents working on `setuav-kernel`. Keep this f
   - Test (single C++): `ctest --preset dev-asan -R <regex> --output-on-failure`
   - Test (Python + OpenNURBS oracle): `uv sync --group dev && uv run pytest`
   - Format check: `clang-format --dry-run --Werror` on `include/`, `src/`, `bindings/`, `tests/`
-- **Layout:** Headers: `include/setuav/` (`core/`, `airframe/`) | Source: `src/` (`core/`, `airframe/`) | Bindings: `bindings/` (`python/`, `adapters/`) | Tests: `tests/` (`cpp/`, `oracle/`, `conformance/`) | CI: `.github/workflows/ci.yml`
+- **Layout:** Headers: `include/setuav/` (`core/`, `airframe/`) | Source: `src/` (`core/`, `airframe/`) | Bindings: `bindings/` (`python/`, `adapters/`) | Tests: `tests/` (`cpp/`, `oracle/`) | CI: `.github/workflows/ci.yml`
 - **Do not modify:** generated build/output directories (`build/`, `out/`, `dist/`, `.venv/`).
 - **Conventions:**
   - Keep `setuav::core` strictly general-purpose and zero external dependencies — no aerospace/airframe domain types, UI, Python, OCCT, or Manifold dependencies; place UAV geometry builders in `setuav::airframe`.

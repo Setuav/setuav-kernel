@@ -1,4 +1,4 @@
-"""A file of the contract written and read by nothing but docs/oml-contract.md."""
+"""A file of the contract written and read by nothing but OML_CONTRACT.md."""
 
 import json
 import re
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import setuav_kernel as kernel
 
-CONTRACT = Path(__file__).parents[2] / "docs/oml-contract.md"
+CONTRACT = Path(__file__).parents[2] / "OML_CONTRACT.md"
 HERE = np.eye(4).ravel().tolist()
 
 

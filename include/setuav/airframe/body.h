@@ -10,7 +10,7 @@
 namespace setuav::airframe {
 
 // Where a section stands and how it is turned, about x, then y, then z, and its outline: a shape
-// of docs/oml-contract.md, 8.
+// of OML_CONTRACT.md.
 struct BodySection {
   core::Vec3 position, rotation;
   core::Profile profile;

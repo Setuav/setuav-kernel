@@ -14,7 +14,7 @@ namespace setuav::airframe {
 
 // How far beside a point of its file an airfoil may pass, as a share of its chord: 0.01 mm where
 // that is 300 mm. The files round to about as much, and a curve through every point shows that as
-// ripples: docs/oml-contract.md, 7.
+// ripples.
 constexpr double kBeside = 1.0 / 30000.0;
 
 // A mean line of the NACA airfoils of four and of five digits, and the thickness around it.

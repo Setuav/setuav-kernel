@@ -7,7 +7,7 @@
 
 namespace setuav::core {
 
-// The highest one the contract knows: docs/oml-contract.md, 4.
+// The highest one the contract knows: OML_CONTRACT.md.
 constexpr int kMostDegree = 5;
 
 // The functions that are not 0 at a place: `value[order][i]` is a derivative of number
