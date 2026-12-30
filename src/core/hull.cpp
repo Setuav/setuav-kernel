@@ -305,4 +305,10 @@ std::optional<Rim> Hull::Beyond(const Rim& rim) const {
   return beyond;
 }
 
+bool Hull::IsPoint(std::size_t surface, int side) const {
+  return std::none_of(edges_.begin(), edges_.end(), [&](const Edge& edge) {
+    return edge.surface == surface && edge.side == side;
+  });
+}
+
 }  // namespace setuav::core

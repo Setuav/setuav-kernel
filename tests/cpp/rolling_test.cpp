@@ -34,6 +34,26 @@ std::shared_ptr<const Hull> HullOf(const std::vector<Surface>& surfaces, Matrix 
   return std::make_shared<const Hull>(*std::move(hull));
 }
 
+// The hull of a surface whose ends along `v` are closed by planes.
+std::shared_ptr<const Hull> FlatHullOf(const Surface& surface, Matrix matrix = kHere) {
+  Part part;
+  part.id = "part";
+  part.ends = {End::kFlat, End::kFlat};
+  part.patches.push_back({"part/0", surface});
+  const Hull::Placed placed[] = {{part, matrix}};
+  auto hull = Hull::Of(placed, kTolerance, 0.05);
+  REQUIRE(hull);
+  return std::make_shared<const Hull>(*std::move(hull));
+}
+
+double LengthOf(const Seam& seam) {
+  double length = 0.0;
+  for (std::size_t i = 1; i < seam.places.size(); ++i) {
+    length += Length(seam.places[i] - seam.places[i - 1]);
+  }
+  return length;
+}
+
 // The sides of a box without a top and a bottom, 40 long, 10 wide and 60 high.
 std::vector<Surface> Mast() {
   const Vec3 up{0, 0, 60};
@@ -255,6 +275,59 @@ TEST_CASE("A ball that would go back between the places that it touches is refus
   REQUIRE((lost(8.0) < 1.0 && 1.0 < lost(9.0)));
   CHECK(meeting->Round(8.0, kTolerance, "joint"));
   CHECK_FALSE(meeting->Round(9.0, kTolerance, "joint"));
+}
+
+TEST_CASE("Hulls that stand face to face meet along the edge of the smaller face") {
+  // Whichever way its end is rounded, that lies on the other one.
+  const double thick = 20.0, thin = 6.0, length = 50.0;
+  for (double off : {0.0, 0.5 * kOnePlace, -0.5 * kOnePlace}) {
+    Matrix on = kHere;
+    on[11] = length + off;
+    const auto meeting =
+        Meeting::Of(FlatHullOf(Bar(thin, length), on), FlatHullOf(Bar(thick, length)), kTolerance);
+    REQUIRE(meeting);
+    REQUIRE(meeting->seams().size() == 1);
+    const Seam& seam = meeting->seams()[0];
+    CHECK(seam.closed);
+    CHECK(std::abs(LengthOf(seam) - 2.0 * kPi * thin) <= 0.01 * thin);
+    for (Vec3 place : seam.places) {
+      CHECK(std::abs(std::hypot(place.x, place.y) - thin) <= 2.0 * kOnePlace);
+      CHECK(std::abs(place.z - length) <= 2.0 * kOnePlace);
+    }
+    CHECK(meeting->Round(2.0, kTolerance, "joint"));
+  }
+  // Where one goes on as the other one there is no line at all, but nothing wrong either.
+  Matrix on = kHere;
+  on[11] = length;
+  CHECK(
+      Meeting::Of(FlatHullOf(Bar(thick, length), on), FlatHullOf(Bar(thick, length)), kTolerance));
+}
+
+TEST_CASE("Hulls meet across the point that a surface closes to") {
+  // The upper face of a box goes `off` beside the axis of a bar, whose ends close in its middle,
+  // and beside the poles of a sphere.
+  const double radius = 10.0, length = 60.0;
+  for (double off : {0.0, 1e-9, 1e-7, 1e-6, 1e-5, 1e-3, 0.02, 1.0}) {
+    CAPTURE(off);
+    const auto level = HullOf({Face({-100, -100, 0}, {200, 0, 0}, {0, 200, 0})});
+    const double half = std::sqrt(radius * radius - off * off);
+    const Matrix lying = {0, 0, 1, -0.5 * length, 1, 0, 0, 0, 0, 1, 0, off, 0, 0, 0, 1};
+    const auto bar = Meeting::Of(FlatHullOf(Bar(radius, length), lying), level, kTolerance);
+    REQUIRE(bar);
+    REQUIRE(bar->seams().size() == 1);
+    CHECK(bar->seams()[0].closed);
+    CHECK(std::abs(LengthOf(bar->seams()[0]) - 2.0 * (length + 2.0 * half)) <= 4.0 * kTolerance);
+
+    const Matrix turned = {0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, off, 0, 0, 0, 1};
+    const auto ball = Meeting::Of(HullOf({Sphere(radius)}, turned), level, kTolerance);
+    REQUIRE(ball);
+    REQUIRE(ball->seams().size() == 1);
+    CHECK(ball->seams()[0].closed);
+    CHECK(std::abs(LengthOf(ball->seams()[0]) - 2.0 * kPi * half) <= 0.01 * radius);
+    for (Vec3 place : ball->seams()[0].places) {
+      CHECK(std::abs(std::hypot(place.x, place.y) - half) <= 2.0 * kOnePlace);
+    }
+  }
 }
 
 TEST_CASE("What a ball cannot get around is refused") {

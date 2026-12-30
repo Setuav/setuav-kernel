@@ -13,7 +13,7 @@
 namespace setuav::core {
 
 // A line along which two hulls meet. One that closes has its first place at its end again; one that
-// does not ends at an edge that nothing goes on from.
+// does not ends at an edge that nothing goes on from, or where the hulls go on together.
 struct Seam {
   std::vector<Vec3> places;
   std::vector<std::array<Vec3, 2>> outs;  // The normals of the first and the second hull at each.

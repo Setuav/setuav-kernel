@@ -240,12 +240,14 @@ std::optional<Crossing> Targets::Between(const Cell& cell, const Cell& other) {
       for (int side = 0; side < 3; ++side) {
         const Vec3 from = sides.corners[triangle[side]];
         const Vec3 way = sides.corners[triangle[(side + 1) % 3]] - from;
+        const double beside = kOnePlace / Length(way);  // What ends on a face goes through it.
         for (const auto& facing : Cell::kTriangles) {
           const Vec3 a = face.corners[facing[0]];
-          const Vec3 at =
+          Vec3 at =
               Solved(face.corners[facing[1]] - a, face.corners[facing[2]] - a, -way, from - a);
           if (!IsFinite(at) || at.x < 0.0 || at.y < 0.0 || at.x + at.y > 1.0) continue;
-          if (at.z < 0.0 || at.z > 1.0) continue;
+          if (at.z < -beside || at.z > 1.0 + beside) continue;
+          at.z = std::clamp(at.z, 0.0, 1.0);
           const double part[3] = {side == 0   ? 1.0 - at.z
                                   : side == 2 ? at.z
                                               : 0.0,

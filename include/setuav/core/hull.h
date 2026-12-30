@@ -40,6 +40,9 @@ class Hull {
   // The place on the edge of the surface that goes on beyond an edge; none if there is no such.
   std::optional<Rim> Beyond(const Rim& rim) const;
 
+  // Whether a surface closes to a point along an edge of it.
+  bool IsPoint(std::size_t surface, int side) const;
+
  private:
   // An edge that is no point, by places on it.
   struct Edge {
