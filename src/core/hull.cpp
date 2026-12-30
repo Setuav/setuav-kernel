@@ -60,6 +60,31 @@ Result<Surface> Closing(const Surface& surface, int side, Vec3 middle) {
   return Surface::Make(surface.u(), *straight, std::move(points), std::move(weights));
 }
 
+// Steps between which straight lines stay within `fineness` of an edge. Those of its surface may
+// not: triangles beside a line may be nearer to its places than the line is.
+Result<std::vector<double>> StepsAlong(const Surface& surface, int side, double fineness) {
+  const int across = surface.u().size(), along = surface.v().size();
+  std::vector<Vec3> points;
+  std::vector<double> weights;
+  // A surface that is the edge all along faces nowhere, so that only distances count there.
+  for (int twice = 0; twice < 2; ++twice) {
+    for (int i = 0; i < (side < 2 ? along : across); ++i) {
+      const std::size_t at = side < 2 ? surface.Index(side == 0 ? 0 : across - 1, i)
+                                      : surface.Index(i, side == 2 ? 0 : along - 1);
+      points.push_back(surface.points()[at]);
+      if (!surface.weights().empty()) weights.push_back(surface.weights()[at]);
+    }
+  }
+  const auto straight = Basis::Make(1, {0, 0, 1, 1});
+  if (!straight) return straight.error();
+  const auto edge =
+      Surface::Make(AlongOf(surface, side), *straight, std::move(points), std::move(weights));
+  if (!edge) return edge.error();
+  auto steps = StepsWithin(*edge, fineness);
+  if (!steps) return steps.error();
+  return std::move(steps->u);
+}
+
 double Outside(const Basis& basis, double at) {
   return at - std::clamp(at, basis.first(), basis.last());
 }
@@ -224,10 +249,10 @@ Result<std::vector<Hull::Edge>> Hull::EdgesOf(const std::vector<Surface>& surfac
                                               std::size_t from, double fineness) {
   std::vector<Edge> edges;
   for (std::size_t n = from; n < surfaces.size(); ++n) {
-    const auto steps = StepsWithin(surfaces[n], fineness);
-    if (!steps) return steps.error();
     for (int side = 0; side < 4; ++side) {
-      Edge edge{n, side, side < 2 ? steps->v : steps->u, {}, {}};
+      auto steps = StepsAlong(surfaces[n], side, fineness);
+      if (!steps) return steps.error();
+      Edge edge{n, side, *std::move(steps), {}, {}};
       Vec3 low, high;
       for (double along : edge.along) {
         const Vec3 at = On(surfaces[n], side, along).place;
@@ -256,8 +281,14 @@ Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fi
       if (part.ends[end] != End::kFlat) continue;
       flat.emplace_back();
       for (std::size_t n = 0; n < part.patches.size(); ++n) {
-        const Basis& u = part.patches[n].surface.u();
-        flat.back().push_back({first + n, 2 + end, 0.5 * (u.first() + u.last())});
+        // Where another patch of the part goes on it does not end.
+        const std::string name = part.patches[n].id + (end == 0 ? ":v0" : ":v1");
+        if (std::any_of(part.edges.begin(), part.edges.end(), [&](const SharedEdge& edge) {
+              return edge.between[0] == name || edge.between[1] == name;
+            })) {
+          continue;
+        }
+        flat.back().push_back({first + n, 2 + end, 0.0});
       }
     }
     for (const Patch& patch : part.patches) {
@@ -278,25 +309,28 @@ Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fi
 
   const std::size_t own = surfaces.size();
   for (const std::vector<Rim>& end : flat) {
-    std::vector<Rim> open;
+    std::vector<Rim> rims;
     Vec3 middle;
     double count = 0.0;
+    // Another part goes on there only if it does all along.
+    bool goes_on = true;
     for (const Rim& rim : end) {
       const auto edge = std::find_if(hull.edges_.begin(), hull.edges_.end(), [&](const Edge& e) {
         return e.surface == rim.surface && e.side == rim.side;
       });
       if (edge == hull.edges_.end()) continue;
-      const Basis& u = surfaces[rim.surface].u();
-      const Rim half{rim.surface, rim.side, 0.5 * (u.first() + u.last())};
-      if (hull.Beyond(half)) continue;
-      open.push_back(half);
+      rims.push_back(rim);
+      goes_on = goes_on && std::all_of(edge->along.begin(), edge->along.end(), [&](double along) {
+                  return hull.Beyond({rim.surface, rim.side, along}).has_value();
+                });
       for (std::size_t i = 0; i + 1 < edge->places.size(); ++i) {
         const double length = Length(edge->places[i + 1] - edge->places[i]);
         middle += 0.5 * length * (edge->places[i] + edge->places[i + 1]);
         count += length;
       }
     }
-    for (const Rim& rim : open) {
+    if (goes_on) continue;
+    for (const Rim& rim : rims) {
       auto closing = Closing(surfaces[rim.surface], rim.side, (1.0 / count) * middle);
       if (!closing) return closing.error();
       surfaces.push_back(*std::move(closing));

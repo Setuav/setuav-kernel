@@ -28,6 +28,7 @@
 #include "setuav/core/line.h"
 #include "setuav/core/mesh.h"
 #include "setuav/core/rolling.h"
+#include "setuav/core/section.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -546,6 +547,34 @@ void BindRolling(nb::module_& m) {
           "hulls. The ball is smaller near the narrowings, a list for each seam or none at all.");
 }
 
+void BindSections(nb::module_& m) {
+  nb::class_<Outline>(m, "Outline",
+                      "A line along which a plane cuts a hull, counterclockwise around what is "
+                      "inside of the hull, seen from where the plane's normal points.")
+      .def_prop_ro(
+          "places",
+          [](const Outline& self) {
+            return PlacesView(Data(self.places), {self.places.size(), 3});
+          },
+          nb::rv_policy::reference_internal, "One that closes ends where it starts.")
+      .def_ro("closed", &Outline::closed,
+              "Whether it goes around; if not it ends at an edge that nothing goes on from.")
+      .def_ro("length", &Outline::length)
+      .def_ro("area", &Outline::area,
+              "What it goes around, less than 0 around a hollow; 0 of one that does not close.");
+  m.def(
+      "cut",
+      [](std::shared_ptr<const Hull> hull, Vec3 place, Vec3 normal, double tolerance) {
+        return OrThrow([&] {
+          nb::gil_scoped_release release;
+          return Cut(std::move(hull), place, normal, tolerance);
+        }());
+      },
+      "hull"_a, "place"_a, "normal"_a, nb::kw_only(), "tolerance"_a,
+      "The outlines of a hull in the plane through `place` that `normal` is square to. Where the "
+      "plane only touches the hull there is none.");
+}
+
 void BindAirframe(nb::module_& m) {
   using namespace setuav::airframe;
   nb::class_<BodySection>(m, "BodySection",
@@ -930,6 +959,7 @@ NB_MODULE(_kernel, m) {
   BindLine(m);
   BindContract(m);
   BindRolling(m);
+  BindSections(m);
   BindAirframe(m);
   BindWing(m);
   BindBlendedBody(m);

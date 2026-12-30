@@ -33,6 +33,7 @@ add_library(setuav-kernel-core STATIC
   src/core/line.cpp
   src/core/mesh.cpp
   src/core/rolling.cpp
+  src/core/section.cpp
   src/core/surface.cpp)
 add_library(setuav-kernel::core ALIAS setuav-kernel-core)
 target_include_directories(setuav-kernel-core PUBLIC include)

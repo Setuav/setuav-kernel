@@ -15,6 +15,7 @@ add_executable(core_tests
   line_test.cpp
   mesh_test.cpp
   rolling_test.cpp
+  section_test.cpp
   surface_test.cpp)
 # The JSON reader is no part of the public headers.
 target_include_directories(core_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
