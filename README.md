@@ -1,66 +1,80 @@
 # Setuav Kernel
 
-**Setuav Kernel** is a C++20 NURBS geometry kernel for the outer surfaces (Outer Mold Line, OML) of UAVs. It is the one place where Setuav Studio, and any tool that works on the same airframe, gets those surfaces from.
+**Setuav Kernel** is a C++20 geometry kernel for the outer surfaces (Outer Mold Line, OML) of UAVs. It makes them as NURBS from the shapes that an aircraft is designed with, and hands them on in one file. [Setuav Studio](https://github.com/Setuav/Studio) takes all its surfaces from it: those on the screen, those that analyses mesh, and those that become solids.
 
-## Design Goals
+It has no dependencies, throws no exceptions, and stays within a tolerance that you set (0.01 mm unless you say otherwise).
 
-- **Single geometric source of truth:** One NURBS representation feeds live 3D editing, analysis meshes, and downstream CAD tools without duplicate geometry formulas.
-- **Zero-dependency C++20 core:** Fast compilation, deterministic behavior, no exceptions across core boundaries, and builds for Linux, Windows, and macOS.
-- **Sharp scope boundaries:** Only curves, surfaces, tessellation, and the OML data contract. B-Rep booleans, shelling, and STEP export stay in downstream CAD tools (such as those on OpenCASCADE), and live preview booleans stay in Manifold.
-- **Grown shape by shape:** An operation enters the kernel together with the first airframe shape that needs it, never ahead of it.
+## Install
 
-## Architecture
+For Python 3.12 or newer, from this repository, with a C++20 compiler and CMake 3.24 or newer:
 
-Layer 0, bodies through sections (fuselages, pods and booms), the Python binding and the adapter to OpenCASCADE are here; the other builders of Layer 1 follow.
-
-### Layer 0 — Core (`setuav::core`)
-General-purpose, zero-dependency C++20 NURBS library with no aerospace domain types:
-- Math primitives (`Vec3`, `Result`/`Error`).
-- NURBS curves and surfaces (evaluation, derivatives, analytical normals, pole limits).
-- Interpolation and lofting through sections, with creases where a shape has them.
-- Tessellation for live editing (smooth normals, feature wires, structured quad grids).
-- Canonical OML contract (JSON metadata header + binary `float64` geometry buffers with persistent part IDs, crease tags, and joint definitions), see [docs/oml-contract.md](docs/oml-contract.md).
-
-### Layer 1 — Airframe (`setuav::airframe`)
-Parametric UAV outer-surface builders depending only on `setuav::core`:
-- Airfoils (NACA, `.dat` import, trailing-edge and thickness/camber shaping).
-- Multi-section lifting surfaces (`Corner` / `Smooth` transitions, control-surface boundaries).
-- Fuselages (`Sections`, `Three Lines`, `Blended Wing`).
-- Tip caps and guide-curve winglets.
-- Root extensions (`Straight`, `Continuous`, `Blend`, `Tangent to Body`).
-- Booms, pods, rolling-ball joint specs, and full airframe assembly into a single OML package.
-
-### Bindings & Adapters
-- **C++ (`CMake`):** Targets `setuav-kernel::core`, `setuav-kernel::airframe` and, with `SETUAV_KERNEL_OCCT`, `setuav-kernel::occt`.
-- **Python (`bindings/python`):** `nanobind` + `scikit-build-core` extension for Setuav Studio and scripting.
-- **CAD Adapters (`bindings/adapters/occt`):** Optional thin adapter mapping canonical NURBS patches directly to OpenCASCADE `Geom_BSplineSurface` without making the kernel depend on OCCT.
-
-## Planned Layout
-
-```text
-setuav-kernel/
-├── include/setuav/
-│   ├── core/          # Layer 0 public C++20 headers
-│   └── airframe/      # Layer 1 public C++20 headers
-├── src/
-│   ├── core/          # Layer 0 implementation
-│   └── airframe/      # Layer 1 implementation
-├── bindings/
-│   ├── python/        # nanobind Python module
-│   └── adapters/      # Optional downstream adapters (e.g. OCCT)
-├── tests/
-│   ├── cpp/           # Catch2 v3 unit & edge-case tests (ASan/UBSan)
-│   ├── oracle/        # pytest + rhino3dm (OpenNURBS) mathematical oracle
-│   └── conformance/   # Downstream B-Rep / tolerance conformance checks
-├── docs/              # OML contract
-└── .github/workflows/ # CI
+```bash
+pip install .
 ```
 
-## Verification Strategy
+## Use
 
-- **C++ unit tests:** Catch2 v3 with AddressSanitizer and UndefinedBehaviorSanitizer.
-- **Mathematical oracle:** `rhino3dm` (OpenNURBS, MIT) in `pytest` as a dev-only reference for NURBS validity (`IsValid`), point/derivative/normal accuracy, and `.3dm` inspection.
-- **Downstream conformance:** OpenCASCADE `BRepCheck` and surface-deviation verification against canonical OML exports.
+```python
+import setuav_kernel as kernel
+
+IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
+def line(*points):
+    """A line through points: how far along the body, the value there, and whether it is smooth."""
+    return kernel.Line([kernel.LinePoint(*point) for point in points])
+
+
+body = kernel.build_lines_body(
+    "body", "fuselage", "fuselage", IDENTITY,
+    top=line((0, 0, True), (200, 50, True), (600, 20, False)),
+    bottom=line((0, 0, True), (200, -40, True), (600, 0, False)),
+    side=line((0, 0, True), (250, 45, True), (600, 10, False)),
+    waist=line((0, 50, False), (600, 50, False)),
+    top_roundness=line((0, 100, False), (600, 100, False)),
+    bottom_roundness=line((0, 100, False), (600, 60, False)),
+    tolerance=0.01,
+)  # A body 600 mm long with a round nose, in mm.
+
+surface = body.patches[0].surface
+places, normals, triangles = kernel.mesh(surface, *kernel.steps_within(surface, 0.1))
+
+with open("body.soml", "wb") as file:
+    file.write(kernel.write(kernel.Document(0.01, [body])))
+```
+
+In C++ add the sources with `add_subdirectory` and link `setuav-kernel::airframe`, or `setuav-kernel::core` to only read files and work on surfaces.
+
+## What it makes
+
+- **Bodies** through sections, between a top, a bottom and a side line, or blended into their wing, with round, pointed and flat ends.
+- **Wings** through sections with corners, rounded corners or smooth transitions, of NACA airfoils or of points.
+- **Tips and roots** that carry a wing on: round and sharp caps, raked tips and winglets along guide lines, and roots that run into a body or lie on its surface.
+- **Roundings** where two parts meet, as a ball of a given radius leaves them that rolls along both.
+
+A part comes with its patches, their shared edges and which of these are sharp, and a skeleton: the sections and lines that it was made along. A document holds the parts of an airframe, their mirror images and how they meet. [The OML contract](docs/oml-contract.md) describes its file, for programs that read it without the kernel.
+
+Solids are not its work: booleans, shells and STEP files belong to a CAD kernel. An optional adapter turns a part into a solid of OpenCASCADE.
+
+## Layout
+
+| Folder | Content |
+|---|---|
+| `include/setuav/core`, `src/core` | Curves and surfaces, fitting, meshes, meetings of surfaces, the file. Knows nothing of aircraft. |
+| `include/setuav/airframe`, `src/airframe` | Airfoils, wings, bodies, tips and roots, on top of `core` |
+| `bindings/python` | The Python module |
+| `bindings/adapters/occt` | The adapter to OpenCASCADE, with `-DSETUAV_KERNEL_OCCT=ON` |
+| `tests/cpp`, `tests/oracle` | C++ tests, and tests against OpenNURBS |
+
+## Develop
+
+```bash
+cmake --preset dev-asan && cmake --build --preset dev-asan
+ctest --preset dev-asan --output-on-failure
+uv sync --group dev && uv run pytest
+```
+
+The C++ tests run with sanitizers for memory and undefined behavior. The Python tests compare curves, surfaces and their derivatives with OpenNURBS.
 
 ## License
 

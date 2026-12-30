@@ -32,3 +32,13 @@ regex = 'VERSION (?P<value>[0-9.]+) LANGUAGES'
 
 [tool.pytest.ini_options]
 testpaths = ["tests/oracle"]
+
+[tool.cibuildwheel]
+# One wheel serves Python 3.12 and everything after it.
+build = "cp312-{manylinux,win,macosx}*"
+archs = ["native"]
+test-groups = ["dev"]
+test-command = "pytest {project}/tests/oracle"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "14.0"
