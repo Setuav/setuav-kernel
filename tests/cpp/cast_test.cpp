@@ -73,3 +73,19 @@ TEST_CASE("The nearest place of a surface counts each way as it is told to") {
     CHECK(Length(surface->At(u, v).place - Vec3{1, 5, 1}) < 1e-9);
   }
 }
+
+TEST_CASE("The nearest place of a hollow is found from beside its middle") {
+  // Seen from far above, the middle of a hollow is the farthest place around, and its ends are the
+  // nearest ones.
+  const auto bent = Basis::Make(2, {0, 0, 0, 1, 1, 1});
+  const auto line = Basis::Make(1, {0, 0, 1, 1});
+  REQUIRE((bent && line));
+  const auto surface = Surface::Make(
+      *bent, *line, {{-5, 0, 5}, {0, 0, -5}, {5, 0, 5}, {-5, 10, 5}, {0, 10, -5}, {5, 10, 5}});
+  REQUIRE(surface);
+  const Vec3 place{0, 4, 20};
+  const auto [u, v] = NearestOn(*surface, {0.501, 0.9}, place);
+  CHECK(u == 1.0);
+  CHECK(std::abs(v - 0.4) < 1e-12);
+  CHECK(NearestAlong(*surface, 2, 0.499, {0, 0, 20}) == 0.0);
+}

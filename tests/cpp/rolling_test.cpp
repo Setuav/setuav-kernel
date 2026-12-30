@@ -260,6 +260,76 @@ TEST_CASE("A ball too large for a hollow touches both of its sides") {
   });
 }
 
+TEST_CASE("A ball goes over joints of the ground") {
+  // The mast stands across the joint, which goes past its longer sides aslant.
+  const double radius = 8.0;
+  const Vec3 along{4, 100, 0}, back{-200, 0, 0};
+  const auto ground = [&](double slope, double apart) {
+    const Vec3 at{-2, -50, 0}, up{0, 0, apart};
+    return HullOf(
+        {Face(at + back, -1.0 * back, along), Face(at + up, {200, 0, 200 * slope}, along)});
+  };
+  const auto see = [&](double slope, double apart, double tolerance) {
+    INFO(slope << " " << apart);
+    const auto meeting = Meeting::Of(HullOf(Mast()), ground(slope, apart), kTolerance);
+    REQUIRE(meeting);
+    REQUIRE(meeting->seams().size() == 1);
+    const auto roundings = meeting->Round(radius, tolerance, "joint");
+    REQUIRE(roundings);
+    REQUIRE(roundings->size() == 1);
+    AllOver(roundings->front(), [&](std::size_t, double, double, Vec3 place) {
+      const double joint = -2.0 + 0.04 * (place.y + 50.0);
+      const double level = place.x > joint ? (place.x - joint) * slope : 0.0;
+      CHECK(place.z >= level - 3.0 * kTolerance);
+      // The centre of the ball is no farther off than its radius.
+      CHECK(place.z <=
+            level + radius * (std::abs(slope) + std::hypot(1.0, slope)) + 3.0 * kTolerance);
+    });
+  };
+  // It rises by more than the tolerance along the ball, which holds less than that of it.
+  see(0.002, 0.0, kTolerance);
+  see(0.02, 0.0, kTolerance);
+  see(-0.002, 0.0, kTolerance);
+  // Edges that are one are apart by as much as the hull allows, for a ball that is to land closer.
+  for (double apart : {0.004, 0.015, -0.004, -0.015}) {
+    see(0.0, apart, 0.1 * kTolerance);
+    see(0.0001, apart, 0.1 * kTolerance);
+  }
+}
+
+TEST_CASE("A ball comes upon an edge from the hollow beside it") {
+  // The ground curls up by less than the tolerance towards its edge, more tightly than the ball
+  // bends, and falls away behind that. The ball rolls out over it on one side of the mast and in on
+  // the other one.
+  const double radius = 8.0, wide = 0.2, high = 0.005;
+  const Basis bent = *Basis::Make(2, {0, 0, 0, 1, 1, 1}), straight = *Basis::Make(1, {0, 0, 1, 1});
+  std::vector<Vec3> points;
+  for (double y : {-50.0, 50.0}) {
+    for (Vec3 place : {Vec3{0, y, 0}, Vec3{0.5 * wide, y, 0}, Vec3{wide, y, high}}) {
+      points.push_back(place);
+    }
+  }
+  const Surface curl = *Surface::Make(bent, straight, points);
+  const Vec3 along{0, 100, 0};
+  const auto ground = HullOf({Face({-100, -50, 0}, {100, 0, 0}, along), curl,
+                              Face({wide, -50, high}, {0, 0, -10 - high}, along),
+                              Face({wide, -50, -10}, {-100 - wide, 0, 0}, along)});
+  const auto meeting = Meeting::Of(HullOf(Mast()), ground, kTolerance);
+  REQUIRE(meeting);
+  REQUIRE(meeting->seams().size() == 1);
+  const auto roundings = meeting->Round(radius, kTolerance, "joint");
+  REQUIRE(roundings);
+  REQUIRE(roundings->size() == 1);
+  // All of it is outside of the ground, and it touches that along the edge.
+  bool on_edge = false;
+  AllOver(roundings->front(), [&](std::size_t, double, double, Vec3 place) {
+    CHECK((place.z >= -2.0 * kTolerance || place.x >= wide - 2.0 * kTolerance ||
+           place.z <= -10.0 + 2.0 * kTolerance));
+    on_edge = on_edge || std::hypot(place.x - wide, place.z - high) <= kTolerance;
+  });
+  CHECK(on_edge);
+}
+
 TEST_CASE("A ball that would go back between the places that it touches is refused") {
   // Where a thin mast stands on a tube, the ball that comes along around the tube turns around both
   // at once: around the mast with the radii of both, and around the tube square to that. The line

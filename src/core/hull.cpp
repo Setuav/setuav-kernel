@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "placed.h"
+#include "setuav/core/contract.h"
 #include "setuav/core/mesh.h"
 
 namespace setuav::core {
@@ -85,22 +86,60 @@ RimPoint AtRim(const Surface& surface, int side, double along) {
   return {at.place, side < 2 ? at.v : at.u, side < 2 ? at.vv : at.uu, normal, turning};
 }
 
-// Newton's steps, each of which leaves less than half of the way that is left, or it is there.
+namespace {
+
+// Whether a search for the nearest place may step from one that is `now` away to one `next` away.
+// Newton's steps get to where a place is the nearest around: each is less than half of the one
+// before, or gets nearer than ever, or it is there. Elsewhere it has to get nearer than ever: so
+// it neither stops halfway nor goes around.
+class Descent {
+ public:
+  explicit Descent(double now) : least_(now) {}
+
+  enum class Step { kTake, kHalve, kStop };
+  Step Look(bool newton, double far, double next) {
+    const bool goes_on = newton && std::isfinite(last_);
+    if (!(goes_on && far < 0.5 * last_)) {
+      const bool first = newton && !goes_on;  // It may be there but for the rounding.
+      if (!(next < least_ + (first ? kOnePlace : 0.0))) return goes_on ? Step::kStop : Step::kHalve;
+    }
+    last_ = newton ? far : std::numeric_limits<double>::infinity();
+    least_ = std::min(least_, next);
+    return Step::kTake;
+  }
+
+ private:
+  double least_;
+  double last_ = std::numeric_limits<double>::infinity();
+};
+
+}  // namespace
+
 double NearestAlong(const Surface& surface, int side, double along, Vec3 place) {
   const Basis& basis = AlongOf(surface, side);
-  double last = std::numeric_limits<double>::infinity();
+  SurfacePoint at = On(surface, side, along);
+  Descent descent(Length(at.place - place));
   while (true) {
-    const SurfacePoint at = On(surface, side, along);
     const Vec3 way = side < 2 ? at.v : at.u, bend = side < 2 ? at.vv : at.uu;
     const Vec3 off = at.place - place;
     const double curve = Dot(way, way) + Dot(off, bend);
     // Where it bends away from the place, only the way counts.
-    const double step = -Dot(off, way) / (curve > 0.0 ? curve : Dot(way, way));
-    const double next = std::clamp(along + step, basis.first(), basis.last());
-    const double far = std::abs(next - along);
-    if (!(far < 0.5 * last)) return along;
-    along = next;
-    last = far;
+    const bool newton = curve > 0.0;
+    double step = -Dot(off, way) / (newton ? curve : Dot(way, way));
+    if (!std::isfinite(step)) return along;
+    while (true) {
+      const double next = std::clamp(along + step, basis.first(), basis.last());
+      if (next == along) return along;
+      const SurfacePoint there = On(surface, side, next);
+      const auto look = descent.Look(newton, std::abs(next - along), Length(there.place - place));
+      if (look == Descent::Step::kStop) return along;
+      if (look == Descent::Step::kTake) {
+        along = next;
+        at = there;
+        break;
+      }
+      step *= 0.5;
+    }
   }
 }
 
@@ -112,25 +151,27 @@ std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> fr
   };
   const std::array<const Basis*, 2> bases{&surface.u(), &surface.v()};
   std::array<double, 2> at = from;
-  double last = std::numeric_limits<double>::infinity();
+  SurfacePoint here = surface.At(at[0], at[1]);
+  Descent descent(Length(counted(here.place - place)));
   while (true) {
-    SurfacePoint here = surface.At(at[0], at[1]);
     const Vec3 off = counted(here.place - place);
     for (Vec3* way : {&here.u, &here.v, &here.uu, &here.uv, &here.vv}) *way = counted(*way);
     const std::array<double, 2> pull{-Dot(off, here.u), -Dot(off, here.v)};
     double uu = Dot(here.u, here.u), uv = Dot(here.u, here.v), vv = Dot(here.v, here.v);
     const double bent_uu = uu + Dot(off, here.uu), bent_uv = uv + Dot(off, here.uv),
                  bent_vv = vv + Dot(off, here.vv);
-    // Where it bends away from the place, only the ways count.
-    if (bent_uu > 0.0 && bent_vv > 0.0 && bent_uu * bent_vv > bent_uv * bent_uv) {
-      uu = bent_uu;
-      uv = bent_uv;
-      vv = bent_vv;
-    }
     std::array<bool, 2> held;
     for (int k : {0, 1}) {
       held[k] = (at[k] == bases[k]->first() && pull[k] < 0.0) ||
                 (at[k] == bases[k]->last() && pull[k] > 0.0);
+    }
+    // Where it bends away from the place, only the ways count.
+    const bool newton = (held[0] || bent_uu > 0.0) && (held[1] || bent_vv > 0.0) &&
+                        (held[0] || held[1] || bent_uu * bent_vv > bent_uv * bent_uv);
+    if (newton) {
+      uu = bent_uu;
+      uv = bent_uv;
+      vv = bent_vv;
     }
     std::array<double, 2> step{};
     if (!held[0] && !held[1]) {
@@ -141,14 +182,24 @@ std::array<double, 2> NearestOn(const Surface& surface, std::array<double, 2> fr
     } else if (!held[1]) {
       step[1] = pull[1] / vv;
     }
-    std::array<double, 2> next = at;
-    for (int k : {0, 1}) {
-      next[k] = std::clamp(at[k] + step[k], bases[k]->first(), bases[k]->last());
+    if (!std::isfinite(step[0]) || !std::isfinite(step[1])) return at;
+    while (true) {
+      std::array<double, 2> next = at;
+      for (int k : {0, 1}) {
+        next[k] = std::clamp(at[k] + step[k], bases[k]->first(), bases[k]->last());
+      }
+      if (next == at) return at;
+      const double far = Length((next[0] - at[0]) * here.u + (next[1] - at[1]) * here.v);
+      const SurfacePoint there = surface.At(next[0], next[1]);
+      const auto look = descent.Look(newton, far, Length(counted(there.place - place)));
+      if (look == Descent::Step::kStop) return at;
+      if (look == Descent::Step::kTake) {
+        at = next;
+        here = there;
+        break;
+      }
+      for (double& number : step) number *= 0.5;
     }
-    const double far = Length((next[0] - at[0]) * here.u + (next[1] - at[1]) * here.v);
-    if (!(far < 0.5 * last)) return at;
-    at = next;
-    last = far;
   }
 }
 

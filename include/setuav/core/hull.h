@@ -32,6 +32,8 @@ class Hull {
 
   // How far off its surfaces the triangles of its targets are at most.
   double fineness() const { return fineness_; }
+  // How far two of its edges that are one may be from each other.
+  double tolerance() const { return within_; }
   const Targets& targets() const { return targets_; }
   const Surface& surface(std::size_t number) const { return targets_.surfaces()[number]; }
   // Which of its parts a surface is of, or closes.
