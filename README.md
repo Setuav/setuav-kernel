@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
+  <img alt="NURBS surfaces of aircraft: control points, a body, a winglet, a blended wing and its sections" src="assets/banner-light.png">
+</picture>
+
 # Setuav Kernel
 
 > Not released yet.
