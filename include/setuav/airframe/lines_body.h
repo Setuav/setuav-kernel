@@ -26,7 +26,8 @@ constexpr double kMostRound = 250.0;
 constexpr double kLowestWaist = 5.0, kHighestWaist = 95.0;
 
 // A line of roundness through `points`, held from 0 to `kMostRound`: an arm that would lead out of
-// that is made flatter, and the one on the other side with it.
+// that is made flatter, and the one on the other side with it. So is one between two points that
+// are no diamonds yet: sides cave in only beside a section that does.
 core::Result<core::Line> RoundnessLine(std::vector<core::LinePoint> points);
 
 // The same for a line that says how high a body is the widest.

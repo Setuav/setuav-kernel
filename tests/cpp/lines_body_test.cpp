@@ -186,6 +186,17 @@ TEST_CASE("A body is the widest where it is told to be, and its sides cave in") 
   }
 }
 
+TEST_CASE("Sides cave in only beside a section that does") {
+  const auto most = [](double middle) {
+    const Line line = Roundness({{0, 100, false}, {100, 165}, {160, middle}, {540, 20, false}});
+    double most = 0.0;
+    for (double x = 0.0; x <= 540.0; x += 1.0) most = std::max(most, line.At(x));
+    return most;
+  };
+  CHECK(most(170.0) <= 170.0 + 1e-9);
+  CHECK(most(200.0) > 199.0);
+}
+
 TEST_CASE("Only an edge along which the sides cave in is sharp") {
   const LinesBody lines = Pod(250.0, 100.0, false);
   const auto part = airframe::BuildLinesBody(lines, kTolerance, "pod");

@@ -114,8 +114,10 @@ Around Bulging(Planar way, Planar turn, Moved roundness, bool flat) {
           reach.v * turn + reach.uv * way};
 }
 
-// The roundness of a diamond.
+// The roundness of a diamond, and a round number next to it: its sides cave in only where one of
+// the sections beside says so.
 constexpr double kDiamond = 50.0 / kEllipseCorner;
+constexpr double kStraight = 170.0;
 
 // Where `line` goes through `value`.
 std::vector<double> Crossings(const Line& line, double value) {
@@ -400,27 +402,30 @@ class Builder {
   std::optional<Error> closed_;  // Where the lines enclose nothing.
 };
 
-// A line through `points` that stays between two values.
-Result<Line> Held(std::vector<LinePoint> points, double low, double high) {
+// A line through `points` that stays between `low` and `high`, and up to `bend` between two that
+// are no higher than that.
+Result<Line> Held(std::vector<LinePoint> points, double low, double bend, double high) {
   for (LinePoint& point : points) point.value = std::clamp(point.value, low, high);
   const auto free = Line::Make(points);
   if (!free) return free;
+  std::vector<LinePoint> held = points;
   for (std::size_t i = 0; i < points.size(); ++i) {
-    LinePoint& point = points[i];
-    std::optional<Arm> before = free->Before(i), after = free->After(i);
+    const LinePoint& point = points[i];
+    const std::optional<Arm> before = free->Before(i), after = free->After(i);
     // The share of its way that an arm may go.
-    const auto share = [&](const std::optional<Arm>& arm) {
+    const auto share = [&](const std::optional<Arm>& arm, std::size_t next) {
       if (!arm) return 1.0;
+      const double most = std::max(point.value, points[next].value) > bend ? high : bend;
       const double end = point.value + arm->value;
-      const double held = std::clamp(end, low, high);
-      return held == end ? 1.0 : (held - point.value) / arm->value;
+      const double kept = std::clamp(end, low, most);
+      return kept == end ? 1.0 : (kept - point.value) / arm->value;
     };
-    const double most = std::min(share(before), share(after));
+    const double most = std::min(share(before, i - 1), share(after, i + 1));
     if (most == 1.0) continue;
-    if (before) point.before = Arm{before->x, most * before->value};
-    if (after) point.after = Arm{after->x, most * after->value};
+    if (before) held[i].before = Arm{before->x, most * before->value};
+    if (after) held[i].after = Arm{after->x, most * after->value};
   }
-  return Line::Make(std::move(points));
+  return Line::Make(std::move(held));
 }
 
 // Whether a line stays between two values.
@@ -439,11 +444,11 @@ double ExponentOf(double roundness) {
 }
 
 Result<Line> RoundnessLine(std::vector<LinePoint> points) {
-  return Held(std::move(points), 0.0, kMostRound);
+  return Held(std::move(points), 0.0, kStraight, kMostRound);
 }
 
 Result<Line> WaistLine(std::vector<LinePoint> points) {
-  return Held(std::move(points), kLowestWaist, kHighestWaist);
+  return Held(std::move(points), kLowestWaist, kHighestWaist, kHighestWaist);
 }
 
 Result<Part> BuildLinesBody(const LinesBody& body, double tolerance, const std::string& id) {
