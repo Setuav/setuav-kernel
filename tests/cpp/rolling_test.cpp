@@ -1,5 +1,6 @@
 #include "setuav/core/rolling.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
@@ -396,6 +397,36 @@ TEST_CASE("Hulls meet across the point that a surface closes to") {
     CHECK(std::abs(LengthOf(ball->seams()[0]) - 2.0 * kPi * half) <= 0.01 * radius);
     for (Vec3 place : ball->seams()[0].places) {
       CHECK(std::abs(std::hypot(place.x, place.y) - half) <= 2.0 * kOnePlace);
+    }
+  }
+}
+
+TEST_CASE("Hulls meet around an edge thinner than the tolerance") {
+  // A blade that is nowhere thicker than the tolerance over the last 0.5 mm before its edge.
+  const Basis around = *Basis::Make(5, {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1});
+  const Basis straight = *Basis::Make(1, {0, 0, 1, 1});
+  std::vector<Vec3> poles;
+  for (double z : {-200.0, 200.0}) {
+    for (Vec3 pole : {Vec3{60, 0, z}, Vec3{40, -0.05, z}, Vec3{-80, -12, z}, Vec3{-80, 12, z},
+                      Vec3{40, 0.05, z}, Vec3{60, 0, z}}) {
+      poles.push_back(pole);
+    }
+  }
+  const auto blade = HullOf({*Surface::Make(around, straight, poles)});
+  for (int n = 0; n < 10; ++n) {
+    CAPTURE(n);
+    const auto meeting = Meeting::Of(blade, HullOf({Sphere(100.0 + 0.05 * n)}), kTolerance);
+    REQUIRE(meeting);
+    REQUIRE(meeting->seams().size() == 2);
+    for (const Seam& seam : meeting->seams()) {
+      CHECK(seam.closed);
+      double low = 0.0, high = 0.0;
+      for (Vec3 place : seam.places) {
+        low = std::min(low, place.x);
+        high = std::max(high, place.x);
+      }
+      CHECK(std::abs(high - 60.0) <= 2.0 * kOnePlace);
+      CHECK(LengthOf(seam) >= 2.0 * (high - low));
     }
   }
 }

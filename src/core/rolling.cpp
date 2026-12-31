@@ -739,7 +739,9 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
     return a.touch[0].IsLike(b.touch[0]) && a.touch[1].IsLike(b.touch[1]);
   };
   const auto comes_to = [&](const Mark& mark, const Ball& next) {
+    // At a thin edge the other side is as near, but there it goes back.
     return mark.left && (alike(ball, mark.ball) || alike(next, mark.ball)) &&
+           Dot(ball.Way(), mark.ball.Way()) > 0.0 &&
            AwayFrom(ball.centre, next.centre, mark.ball.centre) <= tolerance;
   };
   std::vector<Ball> without_way;  // As it has been since it last moved.
