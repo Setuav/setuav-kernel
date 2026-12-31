@@ -5,8 +5,6 @@
 
 # Setuav Kernel
 
-> Not released yet.
-
 A C++20 kernel for the outer surfaces of UAVs. It makes bodies, wings and everything between them as NURBS, and hands them on in one file. [Setuav Studio](https://github.com/Setuav/Studio) takes all its surfaces from it.
 
 It has no dependencies and stays within a tolerance that you set.
@@ -24,10 +22,10 @@ It makes no solids: booleans, shells and STEP files are the work of a CAD kernel
 
 ## Use
 
-With Python 3.12 or newer, a C++20 compiler and CMake 3.24 or newer:
+With Python 3.12 or newer:
 
 ```bash
-pip install .
+pip install setuav-kernel
 ```
 
 ```python
@@ -54,7 +52,7 @@ with open("body.soml", "wb") as file:
     file.write(kernel.write(kernel.Document(0.01, [body])))
 ```
 
-In C++, install it into a folder:
+In C++, with a C++20 compiler and CMake 3.24 or newer, install the sources into a folder:
 
 ```bash
 cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
