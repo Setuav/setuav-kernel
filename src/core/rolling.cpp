@@ -1305,10 +1305,14 @@ Result<Meeting> Meeting::Of(std::shared_ptr<const Hull> first, std::shared_ptr<c
         seam.outs.push_back({ball.at[0].normal, ball.at[1].normal});
       }
     }
-    // It may close over a point.
-    if (seam.closed && Length(seam.places.front() - seam.places.back()) > kOnePlace) {
-      seam.places.push_back(seam.places.front());
-      seam.outs.push_back(seam.outs.front());
+    if (seam.closed) {
+      // It may close over a point.
+      if (Length(seam.places.front() - seam.places.back()) > kOnePlace) {
+        seam.places.push_back(seam.places.front());
+        seam.outs.push_back(seam.outs.front());
+      }
+      // Rounding may leave it a little beside the place that it set out from.
+      seam.places.back() = seam.places.front();
     }
     meeting.seams_.push_back(std::move(seam));
     meeting.starts_.push_back(std::move(starts));

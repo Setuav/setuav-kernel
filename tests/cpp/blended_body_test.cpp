@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "setuav/airframe/wing.h"
+#include "shapes.h"
 
 using namespace setuav;
 using namespace setuav::core;
@@ -105,7 +106,7 @@ TEST_CASE("A blended body is as near to its shape as asked and ends as its wing 
         CHECK(250.0 * Length(Cross(here, square)) <= kTolerance * Length(square));
         CHECK(Dot(here, own.Normal(at, 250.0)) > 0.0);
       }
-      CHECK(Dot(skin.Normal(at, 0.0), {0, 1, 0}) == 0.0);
+      CHECK(std::abs(skin.Normal(at, 0.0).y) <= shapes::NormalOff(skin, at, 0.0));
     }
     CHECK(most <= kTolerance);
     // What is asked for around the middle is there.
