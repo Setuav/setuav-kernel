@@ -388,7 +388,7 @@ void BindContract(nb::module_& m) {
                    "own.")
       .def_ro("id", &Part::id)
       .def_ro("component", &Part::component, "The id of what it draws in the project.")
-      .def_ro("kind", &Part::kind, "One of the kinds in OML_CONTRACT.md, such as `fuselage`.")
+      .def_ro("kind", &Part::kind, "One of the kinds in OML_CONTRACT.md, such as `body`.")
       .def_ro("matrix", &Part::matrix,
               "What takes it from its own axes to those of the aircraft: 4 x 4, row by row.")
       .def_ro("patches", &Part::patches)
@@ -397,17 +397,16 @@ void BindContract(nb::module_& m) {
       .def_ro("skeleton", &Part::skeleton)
       .def(
           "placed",
-          [](const Part& self, const std::string& id, std::string component, std::string kind,
-             const Matrix& matrix, const std::array<End, 2>& ends, std::vector<Control> controls) {
+          [](const Part& self, const std::string& id, std::string component, const Matrix& matrix,
+             const std::array<End, 2>& ends, std::vector<Control> controls) {
             Part part = Renamed(self, id);
             part.component = std::move(component);
-            part.kind = std::move(kind);
             part.matrix = matrix;
             part.ends = ends;
             part.skeleton.controls = std::move(controls);
             return part;
           },
-          "id"_a, "component"_a, "kind"_a, "matrix"_a, nb::kw_only(), "ends"_a,
+          "id"_a, "component"_a, "matrix"_a, nb::kw_only(), "ends"_a,
           "controls"_a = std::vector<Control>{},
           "The part as it is in a document: by its name there, for what it draws, where it stands, "
           "what is at its ends and which control surfaces are cut from it.");
@@ -611,7 +610,7 @@ void BindAirframe(nb::module_& m) {
       .def(nb::init<std::optional<double>, double>(), "dome"_a = nb::none(), "rounding"_a = 0.0);
   m.def(
       "build_body",
-      [](const std::string& id, std::string component, std::string kind, const Matrix& matrix,
+      [](const std::string& id, std::string component, const Matrix& matrix,
          std::vector<BodySection> sections, bool straight, BodyEnd front, BodyEnd rear,
          double tolerance) {
         const Body body{std::move(sections), straight, front, rear};
@@ -620,29 +619,29 @@ void BindAirframe(nb::module_& m) {
           return BuildBody(body, tolerance, id);
         }());
         part.component = std::move(component);
-        part.kind = std::move(kind);
+        part.kind = "body";
         part.matrix = matrix;
         return part;
       },
-      "id"_a, "component"_a, "kind"_a, "matrix"_a, "sections"_a, nb::kw_only(), "straight"_a,
-      "front"_a, "rear"_a, "tolerance"_a, "The outer surface of a body through sections.");
+      "id"_a, "component"_a, "matrix"_a, "sections"_a, nb::kw_only(), "straight"_a, "front"_a,
+      "rear"_a, "tolerance"_a, "The outer surface of a body through sections.");
   m.def(
       "build_lines_body",
-      [](const std::string& id, std::string component, std::string kind, const Matrix& matrix,
-         const Line& top, const Line& bottom, const Line& side, const Line& waist,
-         const Line& top_roundness, const Line& bottom_roundness, double tolerance) {
+      [](const std::string& id, std::string component, const Matrix& matrix, const Line& top,
+         const Line& bottom, const Line& side, const Line& waist, const Line& top_roundness,
+         const Line& bottom_roundness, double tolerance) {
         const LinesBody body{top, bottom, side, waist, top_roundness, bottom_roundness};
         Part part = OrThrow([&] {
           nb::gil_scoped_release release;
           return BuildLinesBody(body, tolerance, id);
         }());
         part.component = std::move(component);
-        part.kind = std::move(kind);
+        part.kind = "body";
         part.matrix = matrix;
         return part;
       },
-      "id"_a, "component"_a, "kind"_a, "matrix"_a, nb::kw_only(), "top"_a, "bottom"_a, "side"_a,
-      "waist"_a, "top_roundness"_a, "bottom_roundness"_a, "tolerance"_a,
+      "id"_a, "component"_a, "matrix"_a, nb::kw_only(), "top"_a, "bottom"_a, "side"_a, "waist"_a,
+      "top_roundness"_a, "bottom_roundness"_a, "tolerance"_a,
       "The outer surface of a body drawn by its outlines.");
   m.def(
       "roundness_line",
@@ -843,7 +842,7 @@ void BindBlendedBody(nb::module_& m) {
           return BuildBlendedBody(body, tolerance, id);
         }());
         part.component = std::move(component);
-        part.kind = "fuselage";
+        part.kind = "body";
         part.matrix = matrix;
         return part;
       },

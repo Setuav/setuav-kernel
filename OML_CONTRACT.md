@@ -1,6 +1,6 @@
 # OML contract
 
-**Version 2.** A `.soml` file holds the finished outer surface (Outer Mold Line, OML) of an aircraft as NURBS. Any program can read it without the kernel, and none has to calculate a shape: the parameters that it was made from are not in it.
+**Version 3.** A `.soml` file holds the finished outer surface (Outer Mold Line, OML) of an aircraft as NURBS. Any program can read it without the kernel, and none has to calculate a shape: the parameters that it was made from are not in it.
 
 | A document has | which is |
 |---|---|
@@ -26,7 +26,7 @@ Little-endian:
 | Bytes | Content |
 |---|---|
 | 0–3 | `SOML` |
-| 4–7 | `uint32`: the version, 2 |
+| 4–7 | `uint32`: the version, 3 |
 | 8–15 | `uint64`: the length of the JSON in bytes, with its padding |
 | 16– | the JSON in UTF-8, padded with spaces to a multiple of 8 |
 | then | all numbers, `float64` |
@@ -40,8 +40,8 @@ The JSON holds `contract` (the version again), `kernel` (the version that wrote 
 | Field | Meaning |
 |---|---|
 | `id` | Unique, and the same while the shape is edited |
-| `component` | The id of what the part draws in the project |
-| `kind` | `fuselage`, `pod`, `boom`, `lifting_surface`, `tip`, `root` or `rounding` |
+| `component` | The id of what the part draws in the project, which knows whether a body is a fuselage, a pod or a boom |
+| `kind` | How its surface is made: `body`, `lifting_surface`, `tip`, `root` or `rounding` |
 | `matrix` | Where the part stands |
 | `patches` | Its surfaces |
 | `edges` | Pairs of patch edges that are one: `between` names both, `sharp` says whether the surface has a crease there |
@@ -137,14 +137,14 @@ A fuselage and a root that lands on it, shortened:
 
 ```json
 {
-  "contract": 2,
-  "kernel": "0.1.0",
+  "contract": 3,
+  "kernel": "0.2.0",
   "tolerance": 0.01,
   "parts": [
     {
       "id": "fuselage-1",
       "component": "fuselage-1",
-      "kind": "fuselage",
+      "kind": "body",
       "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
       "patches": [
         {"id": "fuselage-1/skin/0", "degree": [3, 2], "size": [64, 9], "knots_u": 0, "knots_v": 1, "points": 2}

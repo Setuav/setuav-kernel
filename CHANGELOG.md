@@ -2,6 +2,13 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
+## [Unreleased]
+
+### Changed
+
+- A fuselage, a pod and a boom are all of the kind `body`: the kind of a part says how its surface is made, and its component what it is in the project. This makes version 3 of the OML contract. Files of version 2 are refused.
+- In Python `build_body`, `build_lines_body` and `Part.placed` no longer take a `kind`.
+
 ## [0.1.0] - 2026-12-31
 
 The first version.

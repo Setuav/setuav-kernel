@@ -175,7 +175,8 @@ TEST_CASE("A body is the widest where it is told to be, and its sides cave in") 
       document.kernel = "test";
       document.tolerance = kTolerance;
       document.parts = {*part};
-      document.parts[0].component = document.parts[0].kind = "pod";
+      document.parts[0].component = "pod";
+      document.parts[0].kind = "body";
       document.parts[0].matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
       const auto trouble = Check(document);
       if (trouble) FAIL(trouble->message);

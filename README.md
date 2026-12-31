@@ -39,7 +39,7 @@ def section(x, diameter):
 
 
 body = kernel.build_body(
-    "body", "fuselage", "fuselage", HERE,
+    "body", "fuselage", HERE,
     [section(0, 60), section(200, 90), section(600, 40)],
     straight=False, front=kernel.BodyEnd(dome=1.0), rear=kernel.BodyEnd(), tolerance=0.01,
 )  # In mm.
@@ -61,7 +61,7 @@ cmake --install build/release --prefix <folder>
 ```
 
 ```cmake
-find_package(setuav-kernel 0.1 REQUIRED)  # With <folder> in CMAKE_PREFIX_PATH.
+find_package(setuav-kernel 0.2 REQUIRED)  # With <folder> in CMAKE_PREFIX_PATH.
 target_link_libraries(my_program PRIVATE setuav-kernel::airframe)
 ```
 

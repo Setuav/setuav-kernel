@@ -138,7 +138,7 @@ TEST_CASE("A blended body with corners in its edges has a line across it there")
   Document document{"test", kTolerance, {*part, wing}, {}, {}};
   for (Part& each : document.parts) {
     each.component = each.id;
-    each.kind = "fuselage";
+    each.kind = "body";
     each.matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   }
   const auto error = Check(document);

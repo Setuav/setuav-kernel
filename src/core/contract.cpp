@@ -22,8 +22,8 @@ constexpr std::size_t kHead = 16;  // Bytes before the JSON.
 constexpr int kDeepest = 8;
 // Up to this every whole number is a `double`.
 constexpr double kLargestWhole = 1ull << std::numeric_limits<double>::digits;
-constexpr std::array<std::string_view, 7> kKinds = {
-    "fuselage", "pod", "boom", "lifting_surface", "tip", "root", "rounding"};
+constexpr std::array<std::string_view, 5> kKinds = {"body", "lifting_surface", "tip", "root",
+                                                    "rounding"};
 constexpr std::array<std::string_view, 4> kEnds = {"flat", "point", "joined", "open"};
 constexpr std::array<std::string_view, 4> kSides = {"u0", "u1", "v0", "v1"};
 
