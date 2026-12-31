@@ -18,4 +18,6 @@ jobs:
       - run: uvx clang-format@21.1.8 --dry-run --Werror $(git ls-files '*.h' '*.cpp')
       - run: cmake --preset dev-asan && cmake --build --preset dev-asan
       - run: ctest --preset dev-asan --output-on-failure
+      - run: cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=build/prefix && cmake --build build/release --target install
+      - run: cmake -S tests/package -B build/package -G Ninja -DCMAKE_PREFIX_PATH=$PWD/build/prefix && cmake --build build/package && ctest --test-dir build/package --output-on-failure
       - run: uv sync --group dev && uv run pytest

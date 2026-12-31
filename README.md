@@ -54,7 +54,20 @@ with open("body.soml", "wb") as file:
     file.write(kernel.write(kernel.Document(0.01, [body])))
 ```
 
-In C++ add the sources with `add_subdirectory` and link `setuav-kernel::airframe`.
+In C++, install it into a folder:
+
+```bash
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
+cmake --build build/release --config Release
+cmake --install build/release --prefix <folder>
+```
+
+```cmake
+find_package(setuav-kernel 0.1 REQUIRED)  # With <folder> in CMAKE_PREFIX_PATH.
+target_link_libraries(my_program PRIVATE setuav-kernel::airframe)
+```
+
+`add_subdirectory` with the sources gives the same targets, and it is the only way to the adapter to OpenCASCADE.
 
 **[OML_CONTRACT.md](OML_CONTRACT.md)** describes the file, for programs that read it without the kernel.
 

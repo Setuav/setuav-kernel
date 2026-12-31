@@ -22,6 +22,7 @@ wheel.py-api = "cp312"
 wheel.exclude = ["include/**", "lib/**"]
 sdist.exclude = [".github", "uv.lock"]
 cmake.define.SETUAV_KERNEL_PYTHON = "ON"
+cmake.define.SETUAV_KERNEL_INSTALL = "OFF"
 
 # The version stands in one place only.
 [[tool.dynamic-metadata]]
