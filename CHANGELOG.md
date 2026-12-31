@@ -2,9 +2,9 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-31
 
-The first version, 0.1.0.
+The first version.
 
 ### Added
 
@@ -15,5 +15,5 @@ The first version, 0.1.0.
 - Roundings of a given radius where two parts meet.
 - Cuts by a plane, with the length and the area of each outline.
 - Meshes within a tolerance.
-- The `.soml` file, version 2 of the [OML contract](OML_CONTRACT.md).
+- The `.soml` file, version 2 of the OML contract.
 - A Python module for Python 3.12 and newer, a CMake package, and an adapter to OpenCASCADE.
