@@ -71,6 +71,13 @@ target_link_libraries(my_program PRIVATE setuav-kernel::airframe)
 
 **[OML_CONTRACT.md](OML_CONTRACT.md)** describes the file, for programs that read it without the kernel.
 
+## Known limits
+
+- A rounding fails where a wing hardly reaches into its body.
+- A cut fails where it goes through parts of one hull that run into each other. Cut each of them as a hull of its own.
+
+Both say so with an error and give no wrong shape.
+
 ## Develop
 
 ```bash
@@ -79,7 +86,7 @@ ctest --preset dev-asan --output-on-failure
 uv sync --group dev && uv run pytest
 ```
 
-`src/core` holds curves, surfaces and what is done with them, and knows nothing of aircraft. `src/airframe` makes the parts of aircraft on top of it. `bindings` has the Python module and an optional adapter to OpenCASCADE.
+`src/core` holds curves, surfaces and what is done with them, and knows nothing of aircraft. `src/airframe` makes the parts of aircraft on top of it. `bindings` has the Python module and an optional adapter to OpenCASCADE. [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, [CHANGELOG.md](CHANGELOG.md) what has changed.
 
 ## License
 
