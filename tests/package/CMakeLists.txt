@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(setuav-kernel-package-test LANGUAGES CXX)
 
-find_package(setuav-kernel 0.1 REQUIRED)
+find_package(setuav-kernel 0.2 REQUIRED)
 
 add_executable(uses_kernel main.cpp)
 target_link_libraries(uses_kernel PRIVATE setuav-kernel::airframe)

@@ -81,7 +81,7 @@ Part Built(const Body& body) {
   REQUIRE(built);
   Part part = *std::move(built);
   part.component = "body";
-  part.kind = "fuselage";
+  part.kind = "body";
   const auto fault = Check(
       {.kernel = "0", .tolerance = kTolerance, .parts = {part}, .mirrored = {}, .joints = {}});
   INFO((fault ? fault->message : ""));

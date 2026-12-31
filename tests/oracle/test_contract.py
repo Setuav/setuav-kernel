@@ -18,13 +18,13 @@ HERE = np.eye(4).ravel().tolist()
 def packed(text, numbers):
     body = json.dumps(text).encode()
     body += b" " * (-len(body) % 8)
-    return b"SOML" + struct.pack("<IQ", 2, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
+    return b"SOML" + struct.pack("<IQ", 3, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
 
 
 def unpacked(file):
     assert file[:4] == b"SOML"
     version, length = struct.unpack_from("<IQ", file, 4)
-    assert version == 2
+    assert version == 3
     assert length % 8 == 0
     text = json.loads(file[16 : 16 + length])
     numbers = np.frombuffer(file, "<f8", offset=16 + length)
@@ -64,14 +64,14 @@ def boom():
         buffers.append({"offset": 8 * len(numbers), "count": len(block)})
         numbers += block
     text = {
-        "contract": 2,
+        "contract": 3,
         "kernel": "0.1.0",
         "tolerance": 0.01,
         "parts": [
             {
                 "id": "boom",
                 "component": "boom-1",
-                "kind": "boom",
+                "kind": "body",
                 "matrix": HERE,
                 "patches": patches,
                 "edges": edges,
@@ -99,7 +99,7 @@ def test_the_kernel_reads_what_the_document_describes(boom):
     text, numbers = boom
     document = kernel.read(packed(text, numbers))
     part = document.parts[0]
-    assert (part.id, part.component, part.kind) == ("boom", "boom-1", "boom")
+    assert (part.id, part.component, part.kind) == ("boom", "boom-1", "body")
     assert part.ends == [kernel.End.FLAT, kernel.End.OPEN]
     assert [patch.id for patch in part.patches] == [f"boom/{side}" for side in range(4)]
     top = part.patches[0].surface
@@ -141,7 +141,7 @@ def test_the_example_of_the_document_is_valid():
     curve = text["joints"][0]["trace"][0]["curve"]
     fill_knots(curve["knots"], curve["degree"])
     document = kernel.read(packed(text, np.concatenate(blocks)))
-    assert [part.kind for part in document.parts] == ["fuselage", "root"]
+    assert [part.kind for part in document.parts] == ["body", "root"]
     assert document.joints[0].trace[0].curve.basis.degree == 3
 
 

@@ -15,7 +15,7 @@
 
 namespace setuav::core {
 
-constexpr int kContract = 2;
+constexpr int kContract = 3;
 // mm; within this OpenCASCADE takes two places for one: OML_CONTRACT.md.
 constexpr double kOnePlace = 1e-7;
 

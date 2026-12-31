@@ -17,7 +17,7 @@ constexpr Matrix kHere = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 Document Everything() {
   Part body{.id = "body",
             .component = "fuselage-1",
-            .kind = "fuselage",
+            .kind = "body",
             .matrix = kHere,
             .patches = {{"body/skin", Tube()}},
             .edges = {{{"body/skin:u0", "body/skin:u1"}, false}},
@@ -112,7 +112,7 @@ TEST_CASE("A document that breaks the contract is not written") {
   CHECK(broken([](Document& d) { d.tolerance = 0.0; }));
   CHECK(broken([](Document& d) { d.parts[1].id = "body"; }));
   CHECK(broken([](Document& d) { d.parts[1].id = ""; }));
-  CHECK(broken([](Document& d) { d.parts[0].kind = "balloon"; }));
+  CHECK(broken([](Document& d) { d.parts[0].kind = "pod"; }));
   CHECK(broken([](Document& d) { d.parts[0].patches.clear(); }));
   CHECK(broken([&](Document& d) { d.parts[0].matrix[3] = none; }));
   CHECK(broken([](Document& d) { d.parts[0].matrix[15] = 2.0; }));
@@ -154,7 +154,7 @@ TEST_CASE("A file with other text than the contract knows is refused") {
   CHECK(with("\"twist\":-2", "\"twist\":-3"));
   CHECK_FALSE(with("\"twist\":-2", "\"twist\":\"-2\""));
   CHECK_FALSE(with("\"twist\"", "\"twirl\""));
-  CHECK_FALSE(with("\"contract\":2", "\"contract\":3"));
+  CHECK_FALSE(with("\"contract\":3", "\"contract\":2"));
   CHECK_FALSE(with("\"tolerance\":0.01,", ""));
   CHECK_FALSE(with("\"v1\":\"flat\"", "\"v1\":\"round\""));
   CHECK_FALSE(with("\"offset\":0", "\"offset\":4"));

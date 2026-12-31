@@ -15,7 +15,6 @@ def tube(diameter: float, length: float, rounding: float = 0.0) -> kernel.Part:
     return kernel.build_body(
         "tube",
         "boom",
-        "boom",
         HERE,
         sections,
         straight=True,

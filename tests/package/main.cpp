@@ -14,9 +14,9 @@ int main() {
     return 1;
   }
   (*part).component = "boom";
-  (*part).kind = "boom";
+  (*part).kind = "body";
   (*part).matrix = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  const auto file = core::Write({"0.1.0", 0.01, {*part}, {}, {}});
+  const auto file = core::Write({"0.2.0", 0.01, {*part}, {}, {}});
   if (!file) {
     std::cerr << file.error().message << '\n';
     return 1;
