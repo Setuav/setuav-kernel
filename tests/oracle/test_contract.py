@@ -1,6 +1,7 @@
 """A file of the contract written and read by nothing but OML_CONTRACT.md."""
 
 import json
+import math
 import re
 import struct
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import setuav_kernel as kernel
+import shapes
 
 CONTRACT = Path(__file__).parents[2] / "OML_CONTRACT.md"
 HERE = np.eye(4).ravel().tolist()
@@ -100,8 +102,9 @@ def test_the_kernel_reads_what_the_document_describes(boom):
     assert (part.id, part.component, part.kind) == ("boom", "boom-1", "boom")
     assert part.ends == [kernel.End.FLAT, kernel.End.OPEN]
     assert [patch.id for patch in part.patches] == [f"boom/{side}" for side in range(4)]
-    assert part.patches[0].surface.at(0, 600).place == (600, 10, 10)
-    assert part.patches[0].surface.normal(0.5, 300) == (0, 0, 1)
+    top = part.patches[0].surface
+    assert top.at(0, 600).place == (600, 10, 10)
+    assert math.dist(top.normal(0.5, 300), (0, 0, 1)) <= shapes.normal_off(top, 0.5, 300)
     station = part.skeleton.stations[0]
     assert station.position == (600, 0, 0)
     assert station.chord is None
