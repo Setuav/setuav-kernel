@@ -1,4 +1,8 @@
-"""The outer surfaces of an airframe as NURBS: curves, surfaces, their triangles and their file."""
+"""The outer surfaces of an airframe as NURBS: curves, surfaces, their triangles and their file.
+
+Lengths are in mm, angles in degrees. X points aft, Y to starboard and Z up. What fails raises a
+ValueError that says why.
+"""
 
 from setuav_kernel._kernel import (
     CONTRACT,
@@ -44,6 +48,7 @@ from setuav_kernel._kernel import (
     Trace,
     WingEdge,
     WingSection,
+    __version__,
     build_blended_body,
     build_body,
     build_lines_body,
@@ -112,6 +117,7 @@ __all__ = [
     "Trace",
     "WingEdge",
     "WingSection",
+    "__version__",
     "build_blended_body",
     "build_body",
     "build_lines_body",

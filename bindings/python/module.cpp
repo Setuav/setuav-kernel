@@ -150,7 +150,7 @@ void BindShapes(nb::module_& m) {
             return View(self.weights());
           },
           nb::rv_policy::reference_internal)
-      .def("at", &Curve::At, "t"_a);
+      .def("at", &Curve::At, "t"_a, "The place at `t` and the derivatives there.");
 
   nb::class_<SurfacePoint>(m, "SurfacePoint", "A place on a surface, and the derivatives there.")
       .def_ro("place", &SurfacePoint::place)
@@ -198,7 +198,7 @@ void BindShapes(nb::module_& m) {
                                    static_cast<std::size_t>(self.u().size())});
           },
           nb::rv_policy::reference_internal)
-      .def("at", &Surface::At, "u"_a, "v"_a)
+      .def("at", &Surface::At, "u"_a, "v"_a, "The place at `u` and `v` and the derivatives there.")
       .def("normal", &Surface::Normal, "u"_a, "v"_a,
            "The direction of `du x dv`, of length 1; all 0 where there is none.");
 }
@@ -322,7 +322,8 @@ void BindLine(nb::module_& m) {
             return self.After(point);
           },
           "point"_a, "The arm of a point towards the one after it.")
-      .def("at", nb::overload_cast<double>(&Line::At, nb::const_), "x"_a)
+      .def("at", nb::overload_cast<double>(&Line::At, nb::const_), "x"_a,
+           "The value at `x`; that of the nearest end where there is no line.")
       .def(
           "at",
           [](const Line& self, const Numbers& x) {
@@ -338,10 +339,12 @@ void BindLine(nb::module_& m) {
 void BindContract(nb::module_& m) {
   m.attr("CONTRACT") = kContract;
 
-  nb::class_<Patch>(m, "Patch").def_ro("id", &Patch::id).def_ro("surface", &Patch::surface);
+  nb::class_<Patch>(m, "Patch", "One of the surfaces that a part is made of.")
+      .def_ro("id", &Patch::id)
+      .def_ro("surface", &Patch::surface);
   nb::class_<SharedEdge>(m, "SharedEdge", "Two edges of a part that are one.")
-      .def_ro("between", &SharedEdge::between)
-      .def_ro("sharp", &SharedEdge::sharp);
+      .def_ro("between", &SharedEdge::between, "Their names, `<patch>:u0`, `:u1`, `:v0` or `:v1`.")
+      .def_ro("sharp", &SharedEdge::sharp, "Whether the surface has a crease there.");
   nb::enum_<End>(m, "End", "How a part ends along `v`.")
       .value("FLAT", End::kFlat)
       .value("POINT", End::kPoint)
@@ -356,12 +359,13 @@ void BindContract(nb::module_& m) {
           "shape"_a, "sizes"_a)
       .def_ro("shape", &Profile::shape)
       .def_ro("sizes", &Profile::sizes);
-  nb::class_<Station>(m, "Station")
-      .def_ro("patch", &Station::patch)
-      .def_ro("v", &Station::v)
-      .def_ro("position", &Station::position)
-      .def_ro("rotation", &Station::rotation)
-      .def_ro("leading_edge", &Station::leading_edge)
+  nb::class_<Station>(m, "Station",
+                      "A section that a part was made along. What does not apply to it is None.")
+      .def_ro("patch", &Station::patch, "The patch that it stands on.")
+      .def_ro("v", &Station::v, "Where on that patch.")
+      .def_ro("position", &Station::position, "The middle of the section of a body.")
+      .def_ro("rotation", &Station::rotation, "How that is turned about x, then y, then z.")
+      .def_ro("leading_edge", &Station::leading_edge, "Where the section of a wing begins.")
       .def_ro("chord", &Station::chord)
       .def_ro("twist", &Station::twist)
       .def_ro("profile", &Station::profile);
@@ -373,18 +377,23 @@ void BindContract(nb::module_& m) {
       .def_ro("component", &Control::component)
       .def_ro("span", &Control::span)
       .def_ro("hinge", &Control::hinge);
-  nb::class_<Skeleton>(m, "Skeleton")
+  nb::class_<Skeleton>(m, "Skeleton",
+                       "The sections and the lines that a part was made along, and the control "
+                       "surfaces that are cut from it.")
       .def_ro("stations", &Skeleton::stations)
-      .def_ro("lines", &Skeleton::lines)
+      .def_ro("lines", &Skeleton::lines, "Each with its name, such as `leading_edge`.")
       .def_ro("controls", &Skeleton::controls);
-  nb::class_<Part>(m, "Part")
+  nb::class_<Part>(m, "Part",
+                   "A body, a wing, a tip or another piece of the outer surface, in axes of its "
+                   "own.")
       .def_ro("id", &Part::id)
-      .def_ro("component", &Part::component)
-      .def_ro("kind", &Part::kind)
-      .def_ro("matrix", &Part::matrix)
+      .def_ro("component", &Part::component, "The id of what it draws in the project.")
+      .def_ro("kind", &Part::kind, "One of the kinds in OML_CONTRACT.md, such as `fuselage`.")
+      .def_ro("matrix", &Part::matrix,
+              "What takes it from its own axes to those of the aircraft: 4 x 4, row by row.")
       .def_ro("patches", &Part::patches)
-      .def_ro("edges", &Part::edges)
-      .def_ro("ends", &Part::ends)
+      .def_ro("edges", &Part::edges, "The edges of its patches that are one.")
+      .def_ro("ends", &Part::ends, "How it ends at the start and at the end of `v`.")
       .def_ro("skeleton", &Part::skeleton)
       .def(
           "placed",
@@ -402,7 +411,9 @@ void BindContract(nb::module_& m) {
           "controls"_a = std::vector<Control>{},
           "The part as it is in a document: by its name there, for what it draws, where it stands, "
           "what is at its ends and which control surfaces are cut from it.");
-  nb::class_<MirroredPart>(m, "MirroredPart")
+  nb::class_<MirroredPart>(m, "MirroredPart",
+                           "Another part seen in a mirror. It has no patches: `mirror_of` is the "
+                           "id of that part, and the reflection is in `matrix`.")
       .def(nb::init<std::string, std::string, std::string, Matrix>(), "id"_a, "component"_a,
            "mirror_of"_a, "matrix"_a)
       .def_ro("id", &MirroredPart::id)
@@ -410,12 +421,18 @@ void BindContract(nb::module_& m) {
       .def_ro("mirror_of", &MirroredPart::mirror_of)
       .def_ro("matrix", &MirroredPart::matrix);
 
-  nb::class_<SharesEdge>(m, "SharesEdge")
+  nb::class_<SharesEdge>(m, "SharesEdge",
+                         "A joint of two parts that have an edge in common, as a wing and its "
+                         "winglet. `a` and `b` are the names of that edge.")
       .def(nb::init<std::string, std::string>(), "a"_a, "b"_a)
       .def_ro("a", &SharesEdge::a)
       .def_ro("b", &SharesEdge::b);
-  nb::class_<Trace>(m, "Trace").def_ro("patch", &Trace::patch).def_ro("curve", &Trace::curve);
-  nb::class_<LandsOn>(m, "LandsOn")
+  nb::class_<Trace>(m, "Trace", "The line along which a part lands on a patch of its host.")
+      .def_ro("patch", &Trace::patch)
+      .def_ro("curve", &Trace::curve, "Its x is the `u` of the patch, its y the `v`.");
+  nb::class_<LandsOn>(m, "LandsOn",
+                      "A joint where an edge of a part, named by `part`, lies on the surface of "
+                      "`host`, as a rounding on a wing: no farther than `within` from it.")
       .def(
           "__init__",
           [](LandsOn* self, std::string part, std::string host, double within) {
@@ -424,9 +441,10 @@ void BindContract(nb::module_& m) {
           "part"_a, "host"_a, "within"_a)
       .def_ro("part", &LandsOn::part)
       .def_ro("host", &LandsOn::host)
-      .def_ro("trace", &LandsOn::trace)
+      .def_ro("trace", &LandsOn::trace, "Empty where it is not worked out.")
       .def_ro("within", &LandsOn::within);
-  nb::class_<Enters>(m, "Enters")
+  nb::class_<Enters>(m, "Enters",
+                     "A joint where `part` runs into `host`, as a wing into a fuselage.")
       .def(nb::init<std::string, std::string>(), "part"_a, "host"_a)
       .def_ro("part", &Enters::part)
       .def_ro("host", &Enters::host);
@@ -441,8 +459,9 @@ void BindContract(nb::module_& m) {
           },
           "tolerance"_a, "parts"_a, "mirrored"_a = std::vector<MirroredPart>(),
           "joints"_a = std::vector<Joint>())
-      .def_ro("kernel", &Document::kernel)
-      .def_ro("tolerance", &Document::tolerance)
+      .def_ro("kernel", &Document::kernel, "The version of the kernel that made it.")
+      .def_ro("tolerance", &Document::tolerance,
+              "How far its surfaces may be from the shapes that they stand for.")
       .def_ro("parts", &Document::parts)
       .def_ro("mirrored", &Document::mirrored)
       .def_ro("joints", &Document::joints);
@@ -482,7 +501,8 @@ void BindRolling(nb::module_& m) {
             }()));
           },
           "parts"_a, nb::kw_only(), "tolerance"_a, "fineness"_a,
-          "Each part comes with the matrix that places it; `tolerance` is that of the parts.");
+          "Each part comes with the matrix that places it. `tolerance` is that of the parts, "
+          "`fineness` how far the triangles that places are looked for with may be off them.");
   nb::class_<Seam>(m, "Seam", "A line along which two hulls meet.")
       .def_prop_ro(
           "places",
@@ -523,7 +543,9 @@ void BindRolling(nb::module_& m) {
               return Meeting::Of(std::move(first), std::move(second), tolerance);
             }());
           },
-          "first"_a, "second"_a, nb::kw_only(), "tolerance"_a)
+          "first"_a, "second"_a, nb::kw_only(), "tolerance"_a,
+          "Finds all lines along which the two meet. Where they only touch, some may be missing. "
+          "Fails if one of them cannot be followed.")
       .def_prop_ro("seams", &Meeting::seams, nb::rv_policy::reference_internal)
       .def(
           "rounded",
@@ -544,7 +566,8 @@ void BindRolling(nb::module_& m) {
           "id"_a, "component"_a, "radius"_a, nb::kw_only(), "tolerance"_a,
           "narrowings"_a = std::vector<std::vector<Narrowing>>{},
           "The rounding along each seam, as wide as a ball that rolls there outside of both "
-          "hulls. The ball is smaller near the narrowings, a list for each seam or none at all.");
+          "hulls. The ball is smaller near the narrowings, a list for each seam or none at all. "
+          "Fails unless it gets around, as where one hull hardly reaches into the other.");
 }
 
 void BindSections(nb::module_& m) {
@@ -572,7 +595,8 @@ void BindSections(nb::module_& m) {
       },
       "hull"_a, "place"_a, "normal"_a, nb::kw_only(), "tolerance"_a,
       "The outlines of a hull in the plane through `place` that `normal` is square to. Where the "
-      "plane only touches the hull there is none.");
+      "plane only touches the hull there is none. Fails where it goes through parts of the hull "
+      "that run into each other.");
 }
 
 void BindAirframe(nb::module_& m) {
@@ -847,7 +871,7 @@ void BindRoot(nb::module_& m) {
               return Host::Of(own, tolerance);
             }()));
           },
-          "parts"_a, "tolerance"_a)
+          "parts"_a, "tolerance"_a, "The body that `parts` make up, all in its axes.")
       .def(
           "entry",
           [](const Host& self, const Places& places, Vec3 way) {
@@ -954,6 +978,7 @@ void BindRoot(nb::module_& m) {
 }  // namespace
 
 NB_MODULE(_kernel, m) {
+  m.attr("__version__") = KERNEL_VERSION;
   BindShapes(m);
   BindWork(m);
   BindLine(m);
