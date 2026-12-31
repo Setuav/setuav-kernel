@@ -2,6 +2,12 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
+## [Unreleased]
+
+### Fixed
+
+- The lines where two hulls meet are found also where one has an edge as thin as the trailing edge of a wing. Before, that could fail with "It runs into a corner", depending on where exactly they cross.
+
 ## [0.2.0] - 2026-12-31
 
 ### Changed
