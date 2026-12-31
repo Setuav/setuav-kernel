@@ -1,14 +1,15 @@
 name: Wheels
 
-# Builds the Python package for each system and tests it there. A tag v<version> that matches the
-# version in CMakeLists.txt also publishes it.
+# Builds the Python package for each system and tests it there, for a pull request and for a
+# release. A tag v<version> on `main` that matches the version in CMakeLists.txt is a release: the
+# packages go to PyPI, and to GitHub with what CHANGELOG.md says of that version.
 #
 # PyPI trusts this workflow, with no token: the project has a trusted publisher for this
 # repository, this workflow file and the "pypi" environment.
 
 on:
   pull_request:
-  workflow_dispatch:
+    branches: [dev, main]
   push:
     tags: ["v*"]
 
@@ -55,6 +56,11 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify tag is on main
+        run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -63,3 +69,22 @@ jobs:
       - name: Verify tag matches the version
         run: ls "dist/setuav_kernel-${GITHUB_REF_NAME#v}.tar.gz"
       - run: uv publish --trusted-publishing always dist/*
+
+  release:
+    name: Release on GitHub
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v version="[${GITHUB_REF_NAME#v}]" '/^## / { own = $2 == version; next } own' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Setuav Kernel $GITHUB_REF_NAME" --notes-file notes.md
