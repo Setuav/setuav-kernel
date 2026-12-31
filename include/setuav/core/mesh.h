@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "setuav/core/contract.h"
 #include "setuav/core/surface.h"
 
 namespace setuav::core {
@@ -28,5 +29,18 @@ struct Mesh {
 // The squares of `grid`, each cut along its shorter diagonal. One with an edge that is a point
 // gives one triangle.
 Mesh Triangulate(const Grid& grid);
+
+// Places on the patches of a part, in rows around it: all of them at the same steps, from its first
+// patch on. A row that closes has its first place at its end again.
+struct PartRows {
+  std::vector<double> around;  // Of the places in a row: the number of the patch, and `u` in it.
+  std::vector<double> along;   // Of the rows: the number of the patch, and `v` in it.
+  std::vector<Vec3> places;
+  std::vector<std::size_t> stations;  // The rows that the stations of the part stand at.
+};
+
+// Rows whose triangles stay within `tolerance` of the part. Fails like `StepsWithin`, and unless
+// each patch has the others beside it and behind it whole.
+Result<PartRows> RowsWithin(const Part& part, double tolerance);
 
 }  // namespace setuav::core

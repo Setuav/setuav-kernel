@@ -1,6 +1,7 @@
-"""A file of the contract written and read by nothing but docs/oml-contract.md."""
+"""A file of the contract written and read by nothing but OML_CONTRACT.md."""
 
 import json
+import math
 import re
 import struct
 from pathlib import Path
@@ -8,21 +9,22 @@ from pathlib import Path
 import numpy as np
 import pytest
 import setuav_kernel as kernel
+import shapes
 
-CONTRACT = Path(__file__).parents[2] / "docs/oml-contract.md"
+CONTRACT = Path(__file__).parents[2] / "OML_CONTRACT.md"
 HERE = np.eye(4).ravel().tolist()
 
 
 def packed(text, numbers):
     body = json.dumps(text).encode()
     body += b" " * (-len(body) % 8)
-    return b"SOML" + struct.pack("<IQ", 1, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
+    return b"SOML" + struct.pack("<IQ", 2, len(body)) + body + np.asarray(numbers, "<f8").tobytes()
 
 
 def unpacked(file):
     assert file[:4] == b"SOML"
     version, length = struct.unpack_from("<IQ", file, 4)
-    assert version == 1
+    assert version == 2
     assert length % 8 == 0
     text = json.loads(file[16 : 16 + length])
     numbers = np.frombuffer(file, "<f8", offset=16 + length)
@@ -62,7 +64,7 @@ def boom():
         buffers.append({"offset": 8 * len(numbers), "count": len(block)})
         numbers += block
     text = {
-        "contract": 1,
+        "contract": 2,
         "kernel": "0.1.0",
         "tolerance": 0.01,
         "parts": [
@@ -100,8 +102,9 @@ def test_the_kernel_reads_what_the_document_describes(boom):
     assert (part.id, part.component, part.kind) == ("boom", "boom-1", "boom")
     assert part.ends == [kernel.End.FLAT, kernel.End.OPEN]
     assert [patch.id for patch in part.patches] == [f"boom/{side}" for side in range(4)]
-    assert part.patches[0].surface.at(0, 600).place == (600, 10, 10)
-    assert part.patches[0].surface.normal(0.5, 300) == (0, 0, 1)
+    top = part.patches[0].surface
+    assert top.at(0, 600).place == (600, 10, 10)
+    assert math.dist(top.normal(0.5, 300), (0, 0, 1)) <= shapes.normal_off(top, 0.5, 300)
     station = part.skeleton.stations[0]
     assert station.position == (600, 0, 0)
     assert station.chord is None

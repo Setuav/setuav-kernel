@@ -1,16 +1,37 @@
 [build-system]
-requires = ["scikit-build-core>=1.2", "nanobind>=3.1,<4"]
+requires = ["scikit-build-core>=1.2", "nanobind>=3.1,<4", "hatch-fancy-pypi-readme>=25.1"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "setuav-kernel"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "NURBS geometry kernel for the outer surfaces of UAVs"
-readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
+authors = [{ name = "Setuav contributors" }]
+keywords = ["nurbs", "geometry", "aircraft", "uav", "cad"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
 dependencies = ["numpy>=1.26"]
+
+[project.urls]
+Source = "https://github.com/Setuav/setuav-kernel"
+Contract = "https://github.com/Setuav/setuav-kernel/blob/main/OML_CONTRACT.md"
+Changelog = "https://github.com/Setuav/setuav-kernel/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Setuav/setuav-kernel/issues"
 
 [dependency-groups]
 dev = ["pytest>=9", "rhino3dm>=9"]
@@ -20,8 +41,9 @@ minimum-version = "build-system.requires"
 wheel.packages = ["bindings/python/setuav_kernel"]
 wheel.py-api = "cp312"
 wheel.exclude = ["include/**", "lib/**"]
-sdist.exclude = [".github", "uv.lock"]
+sdist.exclude = [".github", "assets", "uv.lock"]
 cmake.define.SETUAV_KERNEL_PYTHON = "ON"
+cmake.define.SETUAV_KERNEL_INSTALL = "OFF"
 
 # The version stands in one place only.
 [[tool.dynamic-metadata]]
@@ -30,5 +52,32 @@ field = "version"
 input = "CMakeLists.txt"
 regex = 'VERSION (?P<value>[0-9.]+) LANGUAGES'
 
+# PyPI shows the README without the files beside it: there its links lead to those of the version.
+[[tool.dynamic-metadata]]
+provider = "scikit_build_core.metadata.fancy_pypi_readme"
+field = "readme"
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(src|srcset)="(assets/)'
+replacement = '\1="https://raw.githubusercontent.com/Setuav/setuav-kernel/v$HFPR_VERSION/\2'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\(([A-Z_]+(\.md)?)\)'
+replacement = '](https://github.com/Setuav/setuav-kernel/blob/v$HFPR_VERSION/\1)'
+
 [tool.pytest.ini_options]
 testpaths = ["tests/oracle"]
+
+[tool.cibuildwheel]
+# One wheel serves Python 3.12 and everything after it.
+build = "cp312-{manylinux,win,macosx}*"
+archs = ["native"]
+test-groups = ["dev"]
+test-command = "pytest {project}/tests/oracle"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

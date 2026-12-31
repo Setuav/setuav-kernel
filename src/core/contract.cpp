@@ -22,8 +22,8 @@ constexpr std::size_t kHead = 16;  // Bytes before the JSON.
 constexpr int kDeepest = 8;
 // Up to this every whole number is a `double`.
 constexpr double kLargestWhole = 1ull << std::numeric_limits<double>::digits;
-constexpr std::array<std::string_view, 6> kKinds = {"fuselage",        "pod", "boom",
-                                                    "lifting_surface", "tip", "root"};
+constexpr std::array<std::string_view, 7> kKinds = {
+    "fuselage", "pod", "boom", "lifting_surface", "tip", "root", "rounding"};
 constexpr std::array<std::string_view, 4> kEnds = {"flat", "point", "joined", "open"};
 constexpr std::array<std::string_view, 4> kSides = {"u0", "u1", "v0", "v1"};
 
@@ -194,12 +194,15 @@ class Checker {
   }
 
   std::optional<Error> Of(const LandsOn& joint) const {
-    if (auto error = EdgeThere(joint.part)) return error;
+    // Also along the first or the last `u` of all patches of a part.
+    const auto edge = Parted(joint.part);
+    if (!edge || !IsPart(edge->owner)) {
+      if (auto error = EdgeThere(joint.part)) return error;
+    }
     if (auto error = PartThere(joint.host)) return error;
     if (!(joint.within >= 0.0) || !std::isfinite(joint.within)) {
       return Error{joint.part + " lands within no distance"};
     }
-    if (joint.trace.empty()) return Error{joint.part + " lands without a trace"};
     for (const Trace& trace : joint.trace) {
       if (!patches_.contains(trace.patch)) return Error{joint.part + " lands on no patch"};
     }
@@ -207,14 +210,6 @@ class Checker {
   }
 
   std::optional<Error> Of(const Enters& joint) const {
-    if (auto error = PartThere(joint.part)) return error;
-    return PartThere(joint.host);
-  }
-
-  std::optional<Error> Of(const Rounded& joint) const {
-    if (!(joint.radius > 0.0) || !std::isfinite(joint.radius)) {
-      return Error{joint.part + " is rounded without a radius"};
-    }
     if (auto error = PartThere(joint.part)) return error;
     return PartThere(joint.host);
   }
@@ -381,11 +376,6 @@ class Writer {
 
   static Json Of(const Enters& joint) {
     return Json::Object{{"kind", "enters"}, {"part", joint.part}, {"host", joint.host}};
-  }
-
-  static Json Of(const Rounded& joint) {
-    return Json::Object{
-        {"kind", "rounded"}, {"part", joint.part}, {"host", joint.host}, {"radius", joint.radius}};
   }
 
   Json::Array blocks_;
@@ -735,8 +725,6 @@ class Reader {
       document.joints.push_back(std::move(joint));
     } else if (kind == "enters") {
       document.joints.push_back(Enters{text("part"), text("host")});
-    } else if (kind == "rounded") {
-      document.joints.push_back(Rounded{text("part"), text("host"), fields.Get<double>("radius")});
     } else {
       wrong_.Say(fields.Path("kind"), "is no known joint");
     }
@@ -749,6 +737,19 @@ class Reader {
 };
 
 }  // namespace
+
+Part Renamed(Part part, const std::string& id) {
+  const auto rename = [&](std::string& name) {
+    if (name.starts_with(part.id)) name.replace(0, part.id.size(), id);
+  };
+  for (Patch& patch : part.patches) rename(patch.id);
+  for (SharedEdge& edge : part.edges) {
+    for (std::string& side : edge.between) rename(side);
+  }
+  for (Station& station : part.skeleton.stations) rename(station.patch);
+  part.id = id;
+  return part;
+}
 
 std::optional<Error> Check(const Document& document) { return Checker(document).All(); }
 

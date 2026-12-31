@@ -11,8 +11,26 @@ using namespace shapes;
 
 namespace {
 
-// How far the middles of the triangles and of their sides are from `surface` where they lie in
-// its `u` and `v`.
+// How far `p` is from `surface` at most: from the place there that steps along its derivatives
+// lead to from `at`, as long as they lead nearer.
+double Away(const Surface& surface, Vec3 p, Vec3 at) {
+  double least = Length(p - surface.At(at.x, at.y).place);
+  while (true) {
+    const SurfacePoint on = surface.At(at.x, at.y);
+    const double uu = Dot(on.u, on.u), uv = Dot(on.u, on.v), vv = Dot(on.v, on.v);
+    const double u = Dot(p - on.place, on.u), v = Dot(p - on.place, on.v);
+    const double room = uu * vv - uv * uv;
+    const Vec3 next{
+        std::clamp(at.x + (vv * u - uv * v) / room, surface.u().first(), surface.u().last()),
+        std::clamp(at.y + (uu * v - uv * u) / room, surface.v().first(), surface.v().last()), 0.0};
+    const double off = Length(p - surface.At(next.x, next.y).place);
+    if (!(off < least)) return least;
+    least = off;
+    at = next;
+  }
+}
+
+// How far the middles of the triangles and of their sides are from `surface`.
 double Off(const Surface& surface, const Steps& steps) {
   const Mesh mesh = Triangulate(Sample(surface, steps.u, steps.v));
   double most = 0.0;
@@ -25,7 +43,7 @@ double Off(const Surface& surface, const Steps& steps) {
     for (const auto& s : shares) {
       const Vec3 p = s[0] * mesh.places[a] + s[1] * mesh.places[b] + s[2] * mesh.places[c];
       const Vec3 q = s[0] * at(a) + s[1] * at(b) + s[2] * at(c);
-      most = std::max(most, Length(p - surface.At(q.x, q.y).place));
+      most = std::max(most, Away(surface, p, q));
     }
   }
   return most;
@@ -74,6 +92,21 @@ TEST_CASE("A flat patch takes two triangles, a twisted one more") {
   CHECK(Off(twisted, turned) <= tolerance);
   CHECK(turned.u.size() == std::ceil(std::sqrt(h / (4.0 * tolerance))) + 1);
   CHECK(turned.v.size() == turned.u.size());
+}
+
+TEST_CASE("A flat patch takes two triangles however unevenly it is given") {
+  const Surface flat =
+      *Surface::Make(*Basis::Make(1, {0, 0, 1, 1}), *Basis::Make(2, {0, 0, 0, 0.4, 1, 1, 1}),
+                     {{0, 0, 0},
+                      {9, 0, 0},
+                      {-3, 20, 0},
+                      {30, 20, 0},
+                      {0, 30, 0},
+                      {9, 30, 0},
+                      {2, 90, 0},
+                      {5, 90, 0}});
+  const Steps steps = *StepsWithin(flat, 0.01);
+  CHECK(Triangulate(Sample(flat, steps.u, steps.v)).triangles.size() == 4);
 }
 
 TEST_CASE("A round bar is cut around only") {

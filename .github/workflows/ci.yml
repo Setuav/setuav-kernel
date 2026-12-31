@@ -19,3 +19,26 @@ jobs:
       - run: cmake --preset dev-asan && cmake --build --preset dev-asan
       - run: ctest --preset dev-asan --output-on-failure
       - run: uv sync --group dev && uv run pytest
+
+  # Compilers and processors differ: each system builds and tests the C++ side itself. The Python
+  # side is tested on them with its packages, in wheels.yml.
+  cpp:
+    name: C++ / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSETUAV_KERNEL_TESTS=ON
+      - run: cmake --build build/release --config Release --parallel 4
+      - run: ctest --test-dir build/release -C Release --output-on-failure
+      - run: cmake --install build/release --config Release --prefix build/prefix
+      - name: Build a project of its own with the installed kernel
+        env:
+          CMAKE_PREFIX_PATH: ${{ github.workspace }}/build/prefix
+        run: |
+          cmake -S tests/package -B build/package -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/package --config Release
+          ctest --test-dir build/package -C Release --output-on-failure

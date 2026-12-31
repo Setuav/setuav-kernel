@@ -1,5 +1,5 @@
 #pragma once
-// The outer surface of an airframe as programs hand it to each other: docs/oml-contract.md.
+// The outer surface of an airframe as programs hand it to each other: OML_CONTRACT.md.
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -15,7 +15,9 @@
 
 namespace setuav::core {
 
-constexpr int kContract = 1;
+constexpr int kContract = 2;
+// mm; within this OpenCASCADE takes two places for one: OML_CONTRACT.md.
+constexpr double kOnePlace = 1e-7;
 
 using Matrix = std::array<double, 16>;  // 4 x 4, row by row.
 
@@ -82,7 +84,7 @@ struct Trace {
 
 struct LandsOn {
   std::string part, host;
-  std::vector<Trace> trace;
+  std::vector<Trace> trace;  // Empty where it is not worked out.
   double within = 0.0;
 };
 
@@ -90,12 +92,7 @@ struct Enters {
   std::string part, host;
 };
 
-struct Rounded {
-  std::string part, host;
-  double radius = 0.0;
-};
-
-using Joint = std::variant<SharesEdge, LandsOn, Enters, Rounded>;
+using Joint = std::variant<SharesEdge, LandsOn, Enters>;
 
 struct Document {
   std::string kernel;  // The version of the kernel that made it.
@@ -104,6 +101,9 @@ struct Document {
   std::vector<MirroredPart> mirrored;
   std::vector<Joint> joints;
 };
+
+// `part` by another name, with which those of its patches begin then.
+Part Renamed(Part part, const std::string& id);
 
 // What of `document` breaks the contract, the first of it.
 std::optional<Error> Check(const Document& document);
