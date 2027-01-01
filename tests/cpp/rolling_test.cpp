@@ -363,6 +363,20 @@ TEST_CASE("An edge that starts beside another one at a small angle is not one wi
   CHECK(!joined->Beyond({0, 2, 0.5}));
 }
 
+TEST_CASE("An edge around a hull goes with the one beside it from any place on it") {
+  // It is looked at far around from there too, where flat and sharp turns take turns.
+  const Surface round = Bar(50.0, 80.0);
+  std::vector<Vec3> points = round.points();
+  for (Vec3& point : points) point.y *= 0.2;
+  const Surface oval = *Surface::Make(round.u(), round.v(), points, round.weights());
+  const auto joined = HullOf({oval, oval});
+  const Basis& around = AlongOf(joined->surface(0), 2);
+  for (int n = 0; n <= 100; ++n) {
+    const double along = around.first() + 0.01 * n * (around.last() - around.first());
+    CHECK(joined->Beyond({0, 2, along}));
+  }
+}
+
 TEST_CASE("Hulls that stand face to face meet along the edge of the smaller face") {
   // Whichever way its end is rounded, that lies on the other one.
   const double thick = 20.0, thin = 6.0, length = 50.0;

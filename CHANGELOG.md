@@ -2,6 +2,12 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
+## [0.2.3] - 2027-01-01
+
+### Fixed
+
+- A ball rolls around hulls as it did before 0.2.2, which refused some roundings with "It runs over an open end" though nothing is open there: 31 of 711 that were tried.
+
 ## [0.2.2] - 2027-01-01
 
 ### Fixed
