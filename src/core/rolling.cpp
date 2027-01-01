@@ -735,8 +735,17 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
   };
   Mark begin{start}, later{start};
   std::size_t steps = 0, moves_up = 1;
+  double since = 0.0;  // How far it has gone since it was at the later one.
   const auto alike = [](const Ball& a, const Ball& b) {
     return a.touch[0].IsLike(b.touch[0]) && a.touch[1].IsLike(b.touch[1]);
+  };
+  const auto is_at = [&](const Ball& was, const Ball& now) {
+    bool like = alike(now, was);
+    for (int k = 0; k < 4; ++k) {
+      const double moved = (now.Number(k) - was.Number(k)) * Length(now.OwnBy(k));
+      like = like && std::abs(moved) <= 2.0 * kOnePlace;
+    }
+    return like;
   };
   const auto comes_to = [&](const Mark& mark, const Ball& next) {
     // At a thin edge the other side is as near, but there it goes back.
@@ -808,7 +817,9 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
         trip.stretches.back().balls.push_back(start);
         break;
       }
-      if (comes_to(later, next)) {
+      since += Length(next.centre - ball.centre);
+      // It may go around so near to that as never to leave it.
+      if (comes_to(later, next) || (since > 2.0 * kOnePlace && is_at(later.ball, next))) {
         trip.stopped = kCorner;
         return trip;
       }
@@ -820,6 +831,7 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
       ball = next;
       if (++steps == moves_up) {
         later = {ball};
+        since = 0.0;
         moves_up *= 2;
       }
       if (ball.radius > 0.0) struck = table.Struck(ball, grazes);
@@ -866,14 +878,8 @@ Trip Follow(const Table& table, const Ball& start, double ahead) {
     if (!trip.stopped && !EndAt(table, trip.stretches.back().balls, ball, way)) {
       trip.stopped = kCorner;
     }
-    const bool again = std::any_of(without_way.begin(), without_way.end(), [&](const Ball& was) {
-      bool like = alike(ball, was);
-      for (int k = 0; k < 4; ++k) {
-        const double moved = (ball.Number(k) - was.Number(k)) * Length(ball.OwnBy(k));
-        like = like && std::abs(moved) <= 2.0 * kOnePlace;
-      }
-      return like;
-    });
+    const bool again = std::any_of(without_way.begin(), without_way.end(),
+                                   [&](const Ball& was) { return is_at(was, ball); });
     if (again && !trip.stopped) trip.stopped = kCorner;
     if (trip.stopped) return trip;
     without_way.push_back(ball);

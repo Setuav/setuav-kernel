@@ -380,7 +380,7 @@ std::optional<Rim> Hull::Beyond(const Rim& rim) const {
     if (line > reach) continue;
     const double along = NearestAlong(surface(edge.surface), edge.side, start, at);
     const double off = Length(On(surface(edge.surface), edge.side, along).place - at);
-    if (!(off <= nearest)) continue;
+    if (!(off <= nearest) || !GoesWith(rim, looked, {edge.surface, edge.side, along})) continue;
     nearest = off;
     beyond = Rim{edge.surface, edge.side, along};
   }
@@ -388,6 +388,25 @@ std::optional<Rim> Hull::Beyond(const Rim& rim) const {
     beyond->along = NearestAlong(surface(beyond->surface), beyond->side, beyond->along, here.place);
   }
   return beyond;
+}
+
+bool Hull::GoesWith(const Rim& rim, double looked, const Rim& other) const {
+  const Basis &own = AlongOf(surface(rim.surface), rim.side),
+              &its = AlongOf(surface(other.surface), other.side);
+  const double half = 0.5 * (own.first() + own.last());
+  const bool from_first = looked < half;
+  const double corner = from_first ? own.first() : own.last();
+  double along = other.along;
+  for (double in = 2.0 * (looked - corner); in != 0.0 && std::abs(in) < std::abs(half - corner);
+       in *= 2.0) {
+    const Vec3 at = On(surface(rim.surface), rim.side, corner + in).place;
+    along = NearestAlong(surface(other.surface), other.side, along, at);
+    if (along == its.first() || along == its.last()) return true;  // It ends before.
+    if (!(Length(On(surface(other.surface), other.side, along).place - at) <= within_)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool Hull::IsPoint(std::size_t surface, int side) const {

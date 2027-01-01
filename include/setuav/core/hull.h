@@ -57,6 +57,11 @@ class Hull {
 
   explicit Hull(Targets targets) : targets_(std::move(targets)) {}
 
+  // Whether an edge that is beside `rim`, or beside it at `looked`, stays so away from the corner
+  // next to that, until one of them ends: another one that starts there at a small angle is as
+  // near at first.
+  bool GoesWith(const Rim& rim, double looked, const Rim& other) const;
+
   static Result<std::vector<Edge>> EdgesOf(const std::vector<Surface>& surfaces, std::size_t from,
                                            double fineness);
 
