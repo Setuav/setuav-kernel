@@ -348,6 +348,24 @@ Result<Hull> Hull::Of(std::span<const Placed> parts, double tolerance, double fi
   return hull;
 }
 
+namespace {
+
+// How far along an edge the lines between `places` on it are the nearest to `at`, and how near.
+std::pair<double, double> NearestOnLines(const std::vector<Vec3>& places,
+                                         const std::vector<double>& along, Vec3 at) {
+  std::pair<double, double> nearest{0.0, std::numeric_limits<double>::infinity()};
+  for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+    const Vec3 from = places[i], way = places[i + 1] - from;
+    const double square = Dot(way, way);
+    const double part = square > 0.0 ? std::clamp(Dot(at - from, way) / square, 0.0, 1.0) : 0.0;
+    const double off = Length(at - from - part * way);
+    if (off < nearest.second) nearest = {along[i] + part * (along[i + 1] - along[i]), off};
+  }
+  return nearest;
+}
+
+}  // namespace
+
 std::optional<Rim> Hull::Beyond(const Rim& rim) const {
   const Surface& own = surface(rim.surface);
   const Basis& basis = AlongOf(own, rim.side);
@@ -367,20 +385,11 @@ std::optional<Rim> Hull::Beyond(const Rim& rim) const {
     if (edge.surface == rim.surface && edge.side == rim.side) continue;
     const Vec3 above = at - edge.box.low, below = edge.box.high - at;
     if (std::min({above.x, above.y, above.z, below.x, below.y, below.z}) < -reach) continue;
-    double line = std::numeric_limits<double>::infinity(), start = 0.0;
-    for (std::size_t i = 0; i + 1 < edge.places.size(); ++i) {
-      const Vec3 from = edge.places[i], way = edge.places[i + 1] - from;
-      const double square = Dot(way, way);
-      const double part = square > 0.0 ? std::clamp(Dot(at - from, way) / square, 0.0, 1.0) : 0.0;
-      const double off = Length(at - from - part * way);
-      if (!(off < line)) continue;
-      line = off;
-      start = edge.along[i] + part * (edge.along[i + 1] - edge.along[i]);
-    }
+    const auto [start, line] = NearestOnLines(edge.places, edge.along, at);
     if (line > reach) continue;
     const double along = NearestAlong(surface(edge.surface), edge.side, start, at);
     const double off = Length(On(surface(edge.surface), edge.side, along).place - at);
-    if (!(off <= nearest) || !GoesWith(rim, looked, {edge.surface, edge.side, along})) continue;
+    if (!(off <= nearest) || !GoesWith(rim, looked, edge)) continue;
     nearest = off;
     beyond = Rim{edge.surface, edge.side, along};
   }
@@ -390,17 +399,17 @@ std::optional<Rim> Hull::Beyond(const Rim& rim) const {
   return beyond;
 }
 
-bool Hull::GoesWith(const Rim& rim, double looked, const Rim& other) const {
+bool Hull::GoesWith(const Rim& rim, double looked, const Edge& other) const {
   const Basis &own = AlongOf(surface(rim.surface), rim.side),
               &its = AlongOf(surface(other.surface), other.side);
   const double half = 0.5 * (own.first() + own.last());
   const bool from_first = looked < half;
   const double corner = from_first ? own.first() : own.last();
-  double along = other.along;
   for (double in = 2.0 * (looked - corner); in != 0.0 && std::abs(in) < std::abs(half - corner);
        in *= 2.0) {
     const Vec3 at = On(surface(rim.surface), rim.side, corner + in).place;
-    along = NearestAlong(surface(other.surface), other.side, along, at);
+    const double start = NearestOnLines(other.places, other.along, at).first;
+    const double along = NearestAlong(surface(other.surface), other.side, start, at);
     if (along == its.first() || along == its.last()) return true;  // It ends before.
     if (!(Length(On(surface(other.surface), other.side, along).place - at) <= within_)) {
       return false;
