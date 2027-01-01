@@ -2,6 +2,12 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
+## [0.2.2] - 2027-01-01
+
+### Fixed
+
+- The search for the line where two hulls meet ends also where it passes near a corner at which two edges part at a small angle, such as the tip of a wing. Before, it could go back and forth there without an end, until the memory was full.
+
 ## [0.2.1] - 2026-12-31
 
 ### Fixed

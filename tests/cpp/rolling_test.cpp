@@ -348,6 +348,21 @@ TEST_CASE("A ball that would go back between the places that it touches is refus
   CHECK_FALSE(meeting->Round(9.0, kTolerance, "joint"));
 }
 
+TEST_CASE("An edge that starts beside another one at a small angle is not one with it") {
+  // Both start at the same corner, and at the first place they are nearer than edges that are one
+  // may be.
+  const double angle = 0.1, near = 0.15;
+  const Vec3 along{40, 0, 0}, aslant{40 * std::cos(angle), 40 * std::sin(angle), 0};
+  const Surface ground = Face({}, along, {0, -40, 0});
+  const auto apart = HullOf({ground, Face({}, aslant, {0, 40, 0})});
+  REQUIRE(near * std::sin(angle) < apart->tolerance());
+  for (double away : {near / 40, 0.5}) CHECK(!apart->Beyond({0, 2, away}));
+  // One that is shorter goes with it as far as it goes.
+  const auto joined = HullOf({ground, Face({}, {1, 0, 0}, {0, 40, 0})});
+  CHECK(joined->Beyond({0, 2, near / 40}));
+  CHECK(!joined->Beyond({0, 2, 0.5}));
+}
+
 TEST_CASE("Hulls that stand face to face meet along the edge of the smaller face") {
   // Whichever way its end is rounded, that lies on the other one.
   const double thick = 20.0, thin = 6.0, length = 50.0;

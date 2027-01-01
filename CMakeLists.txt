@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(setuav-kernel VERSION 0.2.1 LANGUAGES CXX)
+project(setuav-kernel VERSION 0.2.2 LANGUAGES CXX)
 
 option(SETUAV_KERNEL_TESTS "Build the C++ tests" OFF)
 option(SETUAV_KERNEL_PYTHON "Build the Python module" OFF)
