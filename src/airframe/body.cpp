@@ -401,12 +401,17 @@ class Builder {
   double RadiusFor(const Ending& end, const BodyEnd& asked) const {
     const Outline& outline = skin_.outlines()[end.section];
     if (end.tip || outline.edges.empty() || !(asked.rounding > 0.0)) return 0.0;
+    return std::min({asked.rounding, kMostOfEnd * LargestBall(outline, tolerance_),
+                     kMostOfLength * LengthOf()});
+  }
+
+  // From section to section.
+  double LengthOf() const {
     double length = 0.0;
     for (std::size_t i = 0; i + 1 < body_.sections.size(); ++i) {
       length += Length(body_.sections[i + 1].position - body_.sections[i].position);
     }
-    return std::min(
-        {asked.rounding, kMostOfEnd * LargestBall(outline, tolerance_), kMostOfLength * length});
+    return length;
   }
 
   void SetBall(Ending& end, double radius) const {
@@ -569,6 +574,16 @@ class Builder {
     }
   }
 
+  // As small a part of the way around as the tolerance is of the largest outline, of which none is
+  // longer than the box around it. What no curve follows over that leaps.
+  double Shortest() const {
+    double longest = 0.0;
+    for (const Outline& outline : skin_.outlines()) {
+      longest = std::max(longest, 2.0 * (outline.width + outline.height));
+    }
+    return tolerance_ / longest;
+  }
+
   std::optional<Error> FitStrip(std::size_t strip) {
     const std::size_t sections = skin_.sections().size();
     std::vector<double> tolerances;
@@ -591,13 +606,23 @@ class Builder {
       if (front_.Rows() > 0) RowsAt(front_, strip, u, all.subspan(sections, front_.Rows()));
       if (rear_.Rows() > 0) RowsAt(rear_, strip, u, all.subspan(sections + front_.Rows()));
     };
-    auto curves = FitTogether(rows, tolerances, skin_.Breaks(strip));
-    if (!curves) return curves.error();
-    curves_.push_back(*std::move(curves));
-    for (Ending* end : {&front_, &rear_}) {
-      if (!end->ball || lost_) continue;
-      if (auto error = Refine(*end, strip)) return error;
+    const bool rolls = front_.ball || rear_.ball;
+    auto curves = FitTogether(rows, tolerances, skin_.Breaks(strip), rolls ? Shortest() : 0.0);
+    if (!curves) {
+      if (!rolls) return curves.error();
+      // The places where the ball touches the skin leap, so it does not fit in there.
+      lost_ = true;
+      return std::nullopt;
     }
+    curves_.push_back(*std::move(curves));
+    if (lost_) return std::nullopt;
+    // Both look at the rows that were fitted with the steps of both, so neither changes until then.
+    auto front = Refined(front_, strip);
+    if (!front) return front.error();
+    auto rear = Refined(rear_, strip);
+    if (!rear) return rear.error();
+    front_.steps = *std::move(front);
+    rear_.steps = *std::move(rear);
     return std::nullopt;
   }
 
@@ -616,9 +641,10 @@ class Builder {
     return Combined(*shares, RowsOf(end, strip).last(end.steps.size() + 2));
   }
 
-  // Halves the steps of that patch where it is too far from the skin, which bends by itself
+  // The steps of that patch, halved where it is too far from the skin, which bends by itself
   // wherever it has a knot.
-  std::optional<Error> Refine(Ending& end, std::size_t strip) {
+  Result<std::vector<double>> Refined(const Ending& end, std::size_t strip) {
+    if (!end.ball) return end.steps;
     const auto rows = Leading(end, strip);
     if (!rows) return rows.error();
     const auto along = end.Along();
@@ -637,7 +663,7 @@ class Builder {
         const auto v = end.ball->Touch(rib, RunOf(end).at);
         if (!v) {
           lost_ = true;
-          return std::nullopt;
+          return end.steps;
         }
         const double start = *v + (1.0 - u) * (end.meetings[strip].v - end.starts[strip].v) +
                              u * (end.meetings[After(strip)].v - end.ends[strip].v);
@@ -647,11 +673,16 @@ class Builder {
           near = near && Length(patch->At(u, s).place - on) <= tolerance_;
         }
       }
-      if (!near) steps.push_back(from + 0.5 * length);
+      if (near) continue;
+      // Where not even steps as short as the tolerance follow the skin, the ball leaps along it.
+      if (0.5 * length * LengthOf() < tolerance_) {
+        lost_ = true;
+        return end.steps;
+      }
+      steps.push_back(from + 0.5 * length);
     }
     steps.push_back(1.0);
-    end.steps = std::move(steps);
-    return std::nullopt;
+    return steps;
   }
 
   // The patches of one name around the body.

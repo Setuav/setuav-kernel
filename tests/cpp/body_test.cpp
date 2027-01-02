@@ -468,6 +468,31 @@ TEST_CASE("Bodies of any outlines build a surface that the contract holds", "[bo
   }
 }
 
+TEST_CASE("A ball that does not fit between two sections is made smaller", "[body]") {
+  // The body opens or turns so quickly behind its ends that the ball leaps along the skin.
+  const auto triangle = [](double base, double height, double radius) -> Profile {
+    return {"triangle_down", {{"base_width", base}, {"height", height}, {"corner_radius", radius}}};
+  };
+  const auto trapezoid = [](double top, double bottom, double height, double radius) -> Profile {
+    return {"trapezoid",
+            {{"top_width", top},
+             {"bottom_width", bottom},
+             {"height", height},
+             {"corner_radius", radius}}};
+  };
+  const std::vector<BodySection> shapes[] = {
+      {At(0, Super(57.6, 49.6, 2, 2)), At(12, trapezoid(98.7, 141, 113, 0), -20),
+       At(212, Super(131, 86, 2, 2), -20), At(302, Super(140, 92, 2, 2), -20),
+       At(314, trapezoid(28.28, 40.4, 30.4, 5), 10)},
+      {At(0, Super(42.4, 54.4, 2, 2), 30), At(25, Box(147, 106, 5), 30),
+       At(115, Super(139, 138, 4, 4), 10), At(140, Super(141, 110, 4, 4)),
+       At(152, triangle(38.8, 41.2, 15))},
+      {At(0, Super(56.8, 56, 2, 2)), At(25, Round(130), -20), At(37, Super(131, 85, 2.5, 2.5)),
+       At(537, Super(153, 85, 2, 2), -20), At(577, Super(151, 75, 4, 4), 30),
+       At(667, triangle(57.2, 38.8, 15))}};
+  for (const auto& sections : shapes) Built({sections, false, {{}, 15.0}, {{}, 15.0}});
+}
+
 TEST_CASE("The rows of a body go through all of its patches and its sections", "[body]") {
   const Body body{
       {At(0, Round(40)), At(60, Box(70, 50, 9), 3), At(200, Super(60, 60, 2, 3)), At(280, Point())},

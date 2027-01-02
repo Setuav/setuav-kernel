@@ -44,10 +44,11 @@ struct Moving {
 // Cubic curves without a jump in their bend, all of one basis: one for each of `tolerances`, that
 // near to the place that `rows` gives for it at a parameter. They leave the ends of the first and
 // the last of `breaks` as those do, where that is known. The spans between `breaks` are halved
-// until it is so. Fails where halving does not help, as at a jump.
+// until it is so, but into none shorter than `shortest`. Fails where that does not help, as at a
+// jump.
 Result<std::vector<Curve>> FitTogether(const std::function<void(double t, std::span<Moving>)>& rows,
                                        std::span<const double> tolerances,
-                                       std::vector<double> breaks);
+                                       std::vector<double> breaks, double shortest = 0.0);
 
 // A line across patches: its place at `u` on one of the strips, and the derivatives there but for
 // `uu` and `vv`, which are not looked at. No number stands for one that is not known.
