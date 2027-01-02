@@ -9,6 +9,7 @@ All notable changes to Setuav Kernel are documented in this file. The format fol
 - A smooth body no longer swings out where its sections stand unevenly. Through circles of 20, 60, 120, 120 and 40 mm, the first four 40 mm apart and the last 780 mm behind them, it grew to 1469 mm; now it stays within 125 mm. It is drawn by the natural cubic spline, which bends the least of all smooth curves through the sections, so that every smooth body changes a little.
 - A ball that does not fit at an end of a body, where that opens quickly, is made smaller. Before, building the body could take no end, until the memory was full.
 - A body that is rounded at both ends no longer reads beyond its rows where the patch behind the front rounding needs more of them, which could end the program.
+- Two rounded corners of a wing may meet in the middle of a section. Before, that could end the program.
 
 ## [0.2.3] - 2027-01-01
 
