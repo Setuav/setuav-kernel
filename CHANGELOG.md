@@ -2,7 +2,7 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
-## [Unreleased]
+## [0.2.4] - 2027-01-02
 
 ### Fixed
 
