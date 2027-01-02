@@ -187,7 +187,11 @@ TEST_CASE("How a body bends along its length has no steps at its sections", "[bo
     const Surface& skin = patch.surface;
     REQUIRE(skin.v().degree() == 3);
     const std::vector<double> breaks = skin.v().Breaks();
-    REQUIRE(breaks.size() == 4);  // Of the sections between its ends all but the first and last.
+    REQUIRE(breaks.size() == body.sections.size());
+    // It does not bend where it ends; what rounding leaves is a share of the sums behind it.
+    for (double end : {0.0, 1.0}) {
+      CHECK(Length(skin.At(0.3, end).vv) <= 1e-9 * Length(skin.At(0.3, breaks[2]).vv));
+    }
     for (std::size_t i = 1; i + 1 < breaks.size(); ++i) {
       const double step = 1e-6;
       const Vec3 before = skin.At(0.3, breaks[i] - step).vv,
@@ -197,6 +201,24 @@ TEST_CASE("How a body bends along its length has no steps at its sections", "[bo
       const Vec3 far = skin.At(0.3, breaks[i - 1]).vv - skin.At(0.3, breaks[i + 1]).vv;
       const double spans = std::min(breaks[i] - breaks[i - 1], breaks[i + 1] - breaks[i]);
       CHECK(Length(after - before) <= 10.0 * step / spans * (Length(far) + Length(before)));
+    }
+  }
+}
+
+TEST_CASE("A body does not swing out where its sections stand unevenly", "[body]") {
+  const Part part = Built({{At(0, Round(20)), At(40, Round(60)), At(80, Round(120)),
+                            At(120, Round(120)), At(900, Round(40))},
+                           false,
+                           {},
+                           {}});
+  for (const Patch& patch : part.patches) {
+    for (double u : Places(patch.surface.u(), 4)) {
+      for (double v : Places(patch.surface.v(), 16)) {
+        const Vec3 at = patch.surface.At(u, v).place;
+        CHECK(at.x >= -kTolerance);
+        CHECK(at.x <= 900.0 + kTolerance);
+        CHECK(std::hypot(at.y, at.z) >= 10.0 - kTolerance);  // Nor in, past its smallest section.
+      }
     }
   }
 }
@@ -444,6 +466,31 @@ TEST_CASE("Bodies of any outlines build a surface that the contract holds", "[bo
     INFO("body " << n);
     Built(body);
   }
+}
+
+TEST_CASE("A ball that does not fit between two sections is made smaller", "[body]") {
+  // The body opens or turns so quickly behind its ends that the ball leaps along the skin.
+  const auto triangle = [](double base, double height, double radius) -> Profile {
+    return {"triangle_down", {{"base_width", base}, {"height", height}, {"corner_radius", radius}}};
+  };
+  const auto trapezoid = [](double top, double bottom, double height, double radius) -> Profile {
+    return {"trapezoid",
+            {{"top_width", top},
+             {"bottom_width", bottom},
+             {"height", height},
+             {"corner_radius", radius}}};
+  };
+  const std::vector<BodySection> shapes[] = {
+      {At(0, Super(57.6, 49.6, 2, 2)), At(12, trapezoid(98.7, 141, 113, 0), -20),
+       At(212, Super(131, 86, 2, 2), -20), At(302, Super(140, 92, 2, 2), -20),
+       At(314, trapezoid(28.28, 40.4, 30.4, 5), 10)},
+      {At(0, Super(42.4, 54.4, 2, 2), 30), At(25, Box(147, 106, 5), 30),
+       At(115, Super(139, 138, 4, 4), 10), At(140, Super(141, 110, 4, 4)),
+       At(152, triangle(38.8, 41.2, 15))},
+      {At(0, Super(56.8, 56, 2, 2)), At(25, Round(130), -20), At(37, Super(131, 85, 2.5, 2.5)),
+       At(537, Super(153, 85, 2, 2), -20), At(577, Super(151, 75, 4, 4), 30),
+       At(667, triangle(57.2, 38.8, 15))}};
+  for (const auto& sections : shapes) Built({sections, false, {{}, 15.0}, {{}, 15.0}});
 }
 
 TEST_CASE("The rows of a body go through all of its patches and its sections", "[body]") {

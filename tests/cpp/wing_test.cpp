@@ -324,6 +324,25 @@ TEST_CASE("A corner is rounded over its reach, and a smooth section passed in a 
   }
 }
 
+TEST_CASE("Two rounded corners may meet in the middle of a section") {
+  // 30 mm apart, then by lengths that `double` does not have: nothing but rounding is between them.
+  for (double apart : {30.0, 0.3, 33.3}) {
+    for (double rounding : {20.0, 0.5 * apart}) {
+      Wing wing = Tapered();
+      const WingSection corner{{10, 100.1, 0}, {0, 1, 0}, 260, Naca("2412"), false, rounding};
+      WingSection next = corner;
+      next.position = {30, 100.1 + apart, 15};
+      wing.sections.insert(wing.sections.begin() + 1, {corner, next});
+      const Part part = Built(wing);
+      CHECK(part.patches.size() == 8);
+      CheckContract({part});
+      for (const Patch& patch : part.patches) {
+        CHECK(patch.surface.v().first() < patch.surface.v().last());
+      }
+    }
+  }
+}
+
 TEST_CASE("A wing begins further out as it is there") {
   Wing wing = Tapered();
   const Part whole = Built(wing);

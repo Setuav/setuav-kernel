@@ -228,7 +228,7 @@ Result<Surface> Loft(std::span<const Curve> sections, std::span<const double> at
 
 Result<std::vector<Curve>> FitTogether(const std::function<void(double t, std::span<Moving>)>& rows,
                                        std::span<const double> tolerances,
-                                       std::vector<double> breaks) {
+                                       std::vector<double> breaks, double shortest) {
   const std::size_t count = tolerances.size();
   std::map<double, std::vector<Moving>> known;
   const auto at = [&](double t) -> const std::vector<Moving>& {
@@ -268,7 +268,7 @@ Result<std::vector<Curve>> FitTogether(const std::function<void(double t, std::s
       }
       if (near) continue;
       const double middle = breaks[i] + 0.5 * length;
-      if (!(breaks[i] < middle && middle < breaks[i + 1])) {
+      if (!(breaks[i] < middle && middle < breaks[i + 1]) || 0.5 * length < shortest) {
         return Error{"No smooth curve comes as near as asked"};
       }
       halved.push_back(middle);

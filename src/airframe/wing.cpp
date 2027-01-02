@@ -6,6 +6,7 @@
 #include <numbers>
 #include <utility>
 
+#include "../core/rounding.h"
 #include "carried.h"
 #include "jet.h"
 #include "setuav/core/fit.h"
@@ -261,8 +262,12 @@ class Builder {
       const double leap = Leap(AtSpan(span, to), AtSpan(next, to));
       // The curve of a rounded corner passes it by a quarter of what the leap makes over its reach.
       if (!sections[next].smooth && 0.25 * reach * leap > tolerance_) {
-        add({way, span, from, to - reach}, goes_on);
-        add({Way::kRounded, next, to - reach, to + reach}, false);
+        // Two rounded corners may have nothing between them but what these four steps lose: how
+        // far apart their sections are, either end, and the way between these.
+        const double lost = Rounding(4) * std::max(std::abs(from), std::abs(to));
+        const bool meets = to - reach - from <= lost;
+        if (!meets) add({way, span, from, to - reach}, goes_on);
+        add({Way::kRounded, next, meets ? from : to - reach, to + reach}, false);
         from = to + reach;
         goes_on = false;
         continue;

@@ -23,12 +23,11 @@ Rib::Place Rib::At(double v) const {
   return at;
 }
 
-double MostOf(const std::vector<double>& shares) {
-  const auto count = static_cast<std::size_t>(std::lround(std::sqrt(shares.size())));
+double MostOf(const std::vector<double>& shares, std::size_t count) {
   double most = 0.0;
-  for (std::size_t j = 0; j < count; ++j) {
+  for (std::size_t row = 0; row < shares.size(); row += count) {
     double sum = 0.0;
-    for (std::size_t k = 0; k < count; ++k) sum += std::abs(shares[j * count + k]);
+    for (std::size_t k = 0; k < count; ++k) sum += std::abs(shares[row + k]);
     most = std::max(most, sum);
   }
   return most;
@@ -64,13 +63,13 @@ Result<Skin> Skin::Through(std::vector<BodySection> sections, bool straight, dou
   }
   auto at = skin.Apart(tolerance);
   if (!at) return at.error();
-  // Cubic, so that its bend has no steps, with a knot at every section but the two beside its ends
-  // (de Boor, A Practical Guide to Splines, revised edition, chapter IV); through three a parabola.
-  const std::size_t degree = std::min<std::size_t>(3, count - 1);
-  std::vector<double> knots(degree + 1, 0.0);
-  for (std::size_t i = 2; i + 2 < count; ++i) knots.push_back((*at)[i]);
-  knots.insert(knots.end(), degree + 1, 1.0);
-  auto along = Basis::Make(static_cast<int>(degree), std::move(knots));
+  // The natural cubic spline: a knot at every section and no bend at its ends. Of all smooth
+  // curves through the sections it bends the least (Holladay's theorem; de Boor, A Practical Guide
+  // to Splines, revised edition, chapter V), so it does not swing out where they stand unevenly.
+  std::vector<double> knots(3, 0.0);
+  knots.insert(knots.end(), at->begin(), at->end());
+  knots.insert(knots.end(), 3, 1.0);
+  auto along = Basis::Make(3, std::move(knots));
   if (auto error = skin.Add(0, *std::move(at), std::move(along))) return *error;
   return skin;
 }
@@ -92,12 +91,22 @@ void Skin::Divide(bool whole) {
 
 std::optional<Error> Skin::Add(std::size_t first, std::vector<double> at, Result<Basis> along) {
   if (!along) return along.error();
+  const std::size_t count = at.size();
   std::vector<Condition> conditions;
   for (double v : at) conditions.push_back({v, 0});
-  auto shares = Shares(*along, conditions);
-  if (!shares) return shares.error();
-  const std::size_t count = at.size();
-  runs_.push_back({first, count, std::move(at), *std::move(along), *std::move(shares)});
+  const bool bends = along->degree() > 1;
+  if (bends) {
+    conditions.insert(conditions.begin() + 1, {at.front(), 2});
+    conditions.insert(conditions.end() - 1, {at.back(), 2});
+  }
+  const auto all = Shares(*along, conditions);
+  if (!all) return all.error();
+  // The bend at the ends is none, so it has no share.
+  std::vector<double> shares;
+  for (std::size_t i = 0; i < all->size(); ++i) {
+    if (conditions[i % conditions.size()].order == 0) shares.push_back((*all)[i]);
+  }
+  runs_.push_back({first, count, std::move(at), *std::move(along), std::move(shares)});
   return std::nullopt;
 }
 
@@ -169,10 +178,11 @@ Moving Skin::On(std::size_t section, std::size_t strip, double u, double ball) c
 }
 
 Rib Skin::RibAt(const Run& run, std::size_t strip, double u, double ball) const {
-  Rib rib{&*run.along, std::vector<Vec3>(run.count), std::vector<Vec3>(run.count)};
+  const std::size_t controls = run.shares.size() / run.count;
+  Rib rib{&*run.along, std::vector<Vec3>(controls), std::vector<Vec3>(controls)};
   for (std::size_t k = 0; k < run.count; ++k) {
     const Moving on = On(run.first + k, strip, u, ball);
-    for (std::size_t j = 0; j < run.count; ++j) {
+    for (std::size_t j = 0; j < controls; ++j) {
       const double share = run.shares[j * run.count + k];
       rib.points[j] += share * on.place;
       rib.slopes[j] += share * on.along;
