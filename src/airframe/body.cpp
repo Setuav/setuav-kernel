@@ -162,7 +162,9 @@ std::vector<double> Folds(const Skin& skin, double tolerance) {
     const Vec3 way = Unit(widest);
     const Rib from = skin.RibAt(run, strip, 0.0), to = skin.RibAt(run, strip, 1.0);
     std::vector<Vec3> points;
-    for (std::size_t j = 0; j < run.count; ++j) points.push_back(to.points[j] - from.points[j]);
+    for (std::size_t j = 0; j < to.points.size(); ++j) {
+      points.push_back(to.points[j] - from.points[j]);
+    }
     const Curve wide = *Curve::Make(*run.along, std::move(points));
     std::vector<double> places = TurnsOf(wide, way);
     const std::vector<double> breaks = run.along->Breaks();
@@ -339,15 +341,15 @@ Result<Surface> SurfaceOf(std::vector<Curve> rows, const Basis& along, bool turn
 Result<std::vector<Curve>> Combined(const std::vector<double>& shares,
                                     std::span<const Curve> given) {
   std::vector<Curve> rows;
-  for (std::size_t j = 0; j < given.size(); ++j) {
+  for (std::size_t row = 0; row < shares.size(); row += given.size()) {
     std::vector<Vec3> points(given[0].points().size());
     for (std::size_t k = 0; k < given.size(); ++k) {
-      const double share = shares[j * given.size() + k];
+      const double share = shares[row + k];
       for (std::size_t i = 0; i < points.size(); ++i) points[i] += share * given[k].points()[i];
     }
-    auto row = Curve::Make(given[0].basis(), std::move(points));
-    if (!row) return row.error();
-    rows.push_back(*std::move(row));
+    auto made = Curve::Make(given[0].basis(), std::move(points));
+    if (!made) return made.error();
+    rows.push_back(*std::move(made));
   }
   return rows;
 }
@@ -571,7 +573,7 @@ class Builder {
     const std::size_t sections = skin_.sections().size();
     std::vector<double> tolerances;
     for (const Run& run : skin_.runs()) {
-      tolerances.resize(run.first + run.count, tolerance_ / MostOf(run.shares));
+      tolerances.resize(run.first + run.count, tolerance_ / MostOf(run.shares, run.count));
     }
     for (const Ending* end : {&front_, &rear_}) {
       if (end->tip) tolerances.insert(tolerances.end(), 3, tolerance_);
@@ -582,7 +584,7 @@ class Builder {
       if (!shares) return shares.error();
       tolerances.insert(tolerances.end(), 2 * end->arcs + 1, 0.5 * tolerance_);
       tolerances.insert(tolerances.end(), end->steps.size() + 2,
-                        0.5 * tolerance_ / MostOf(*shares));
+                        0.5 * tolerance_ / MostOf(*shares, along->size()));
     }
     const auto rows = [&](double u, std::span<Moving> all) {
       for (std::size_t k = 0; k < sections; ++k) all[k] = skin_.On(k, strip, u);

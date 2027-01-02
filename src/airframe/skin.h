@@ -30,11 +30,11 @@ struct Run {
   std::size_t first = 0, count = 0;
   std::vector<double> at;  // Where along it they stand.
   std::optional<core::Basis> along;
-  std::vector<double> shares;  // Of each section in each of its control points.
+  std::vector<double> shares;  // Of each of its `count` sections in each of its control points.
 };
 
-// The most that a fault of the values given with `shares` grows by in what they make.
-double MostOf(const std::vector<double>& shares);
+// The most that a fault of the `count` values given with `shares` grows by in what they make.
+double MostOf(const std::vector<double>& shares, std::size_t count);
 
 // Strips of skin around a body: one for all of ovals that go on into each other, else one for each
 // edge of the outlines. It is one run, or one between two sections each if it is straight.

@@ -2,6 +2,12 @@
 
 All notable changes to Setuav Kernel are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0 a new minor version may change what is there.
 
+## [Unreleased]
+
+### Fixed
+
+- A smooth body no longer swings out where its sections stand unevenly. Through circles of 20, 60, 120, 120 and 40 mm, the first four 40 mm apart and the last 780 mm behind them, it grew to 1469 mm; now it stays within 125 mm. It is drawn by the natural cubic spline, which bends the least of all smooth curves through the sections, so that every smooth body changes a little.
+
 ## [0.2.3] - 2027-01-01
 
 ### Fixed

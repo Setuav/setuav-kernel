@@ -187,7 +187,11 @@ TEST_CASE("How a body bends along its length has no steps at its sections", "[bo
     const Surface& skin = patch.surface;
     REQUIRE(skin.v().degree() == 3);
     const std::vector<double> breaks = skin.v().Breaks();
-    REQUIRE(breaks.size() == 4);  // Of the sections between its ends all but the first and last.
+    REQUIRE(breaks.size() == body.sections.size());
+    // It does not bend where it ends; what rounding leaves is a share of the sums behind it.
+    for (double end : {0.0, 1.0}) {
+      CHECK(Length(skin.At(0.3, end).vv) <= 1e-9 * Length(skin.At(0.3, breaks[2]).vv));
+    }
     for (std::size_t i = 1; i + 1 < breaks.size(); ++i) {
       const double step = 1e-6;
       const Vec3 before = skin.At(0.3, breaks[i] - step).vv,
@@ -197,6 +201,24 @@ TEST_CASE("How a body bends along its length has no steps at its sections", "[bo
       const Vec3 far = skin.At(0.3, breaks[i - 1]).vv - skin.At(0.3, breaks[i + 1]).vv;
       const double spans = std::min(breaks[i] - breaks[i - 1], breaks[i + 1] - breaks[i]);
       CHECK(Length(after - before) <= 10.0 * step / spans * (Length(far) + Length(before)));
+    }
+  }
+}
+
+TEST_CASE("A body does not swing out where its sections stand unevenly", "[body]") {
+  const Part part = Built({{At(0, Round(20)), At(40, Round(60)), At(80, Round(120)),
+                            At(120, Round(120)), At(900, Round(40))},
+                           false,
+                           {},
+                           {}});
+  for (const Patch& patch : part.patches) {
+    for (double u : Places(patch.surface.u(), 4)) {
+      for (double v : Places(patch.surface.v(), 16)) {
+        const Vec3 at = patch.surface.At(u, v).place;
+        CHECK(at.x >= -kTolerance);
+        CHECK(at.x <= 900.0 + kTolerance);
+        CHECK(std::hypot(at.y, at.z) >= 10.0 - kTolerance);  // Nor in, past its smallest section.
+      }
     }
   }
 }
